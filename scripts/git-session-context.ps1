@@ -1,23 +1,30 @@
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
-function Run-Git {
-  param([string]$Args)
-  $result = git $Args 2>$null
-  return $result
+function Ensure-Success {
+  param([string]$CommandName)
+  if ($LASTEXITCODE -ne 0) {
+    throw "Fallo al ejecutar: $CommandName"
+  }
 }
 
-$inside = Run-Git "rev-parse --is-inside-work-tree"
+ $inside = git rev-parse --is-inside-work-tree 2>$null
+Ensure-Success "git rev-parse"
 if (-not $inside -or $inside.Trim() -ne "true") {
   throw "Este directorio no es un repositorio Git."
 }
 
-$branch = (Run-Git "branch --show-current").Trim()
-$headShort = (Run-Git "rev-parse --short HEAD").Trim()
-$headLine = (Run-Git "log --oneline --decorate -n 1").Trim()
-$dirty = (Run-Git "status --porcelain")
+$branch = (git branch --show-current).Trim()
+Ensure-Success "git branch --show-current"
+$headShort = (git rev-parse --short HEAD).Trim()
+Ensure-Success "git rev-parse --short HEAD"
+$headLine = (git log --oneline --decorate -n 1).Trim()
+Ensure-Success "git log --oneline"
+$dirty = git status --porcelain
+Ensure-Success "git status --porcelain"
 $hasChanges = -not [string]::IsNullOrWhiteSpace($dirty)
-$checkpoints = Run-Git "tag -l checkpoint-* --sort=-creatordate"
+$checkpoints = git tag -l "checkpoint-*" --sort=-creatordate
+Ensure-Success "git tag -l"
 
 Write-Host "=== CONTEXTO DE SESION DALCA-METRIX ==="
 Write-Host "Branch: $branch"
@@ -40,7 +47,7 @@ $avancesPath = Join-Path (Get-Location) "AVANCES.md"
 if (Test-Path $avancesPath) {
   $headers = Select-String -Path $avancesPath -Pattern "^## "
   if ($headers) {
-    $lastHeader = $headers[-1].Line
+    $lastHeader = $headers[0].Line
     Write-Host ""
     Write-Host "Ultima sesion registrada en AVANCES.md:"
     Write-Host $lastHeader
