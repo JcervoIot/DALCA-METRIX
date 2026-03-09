@@ -10,6 +10,7 @@
     "checkpoint:list": "git tag -l \"checkpoint-*\" --sort=-creatordate",
     "checkpoint:restore": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/git-restore-checkpoint.ps1",
     "session:context": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/git-session-context.ps1",
+    "session:start": "npm run session:context && npm run reminder:update",
     "test": "echo \"Error: no test specified\" && exit 1",
     "regression:week1": "node scripts/regression-week1.mjs",
     "seed": "tsx prisma/seed.ts",

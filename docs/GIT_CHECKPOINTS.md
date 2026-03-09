@@ -10,6 +10,7 @@ Este documento define como crear y restaurar puntos de avance (checkpoints) de m
 
 ### Comandos rapidos (npm)
 - Contexto de inicio de sesion: `npm run session:context`
+- Inicio de sesion completo (contexto + recordatorio): `npm run session:start`
 - Crear checkpoint: `npm run checkpoint:create`
 - Listar checkpoints: `npm run checkpoint:list`
 - Restaurar checkpoint en rama nueva:
