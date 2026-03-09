@@ -9,6 +9,10 @@
   - Convención de commits.
   - Comandos de creación de checkpoint (`tag checkpoint-*`).
   - Procedimiento de restauración por rama o por referencia exacta.
+- Se automatizó el flujo con scripts:
+  - `scripts/git-checkpoint.ps1` para commit + tag `checkpoint-*`.
+  - `scripts/git-restore-checkpoint.ps1` para restauración segura en rama nueva.
+  - Atajos NPM: `checkpoint:create`, `checkpoint:list`, `checkpoint:restore`.
 
 ### 🎯 Resultado
 - Queda trazabilidad clara de avance técnico por sesión y un mecanismo formal para retomar contexto y restaurar puntos estables.
