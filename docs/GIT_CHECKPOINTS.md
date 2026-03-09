@@ -8,6 +8,12 @@ Este documento define como crear y restaurar puntos de avance (checkpoints) de m
 
 ## 2) Flujo recomendado por sesion
 
+### Comandos rapidos (npm)
+- Crear checkpoint: `npm run checkpoint:create`
+- Listar checkpoints: `npm run checkpoint:list`
+- Restaurar checkpoint en rama nueva:
+   - `npm run checkpoint:restore -- -Ref checkpoint-YYYY-MM-DD-HHMM -BranchName restore/<nombre-corto>`
+
 ### Inicio de sesion
 1. `git pull` (si trabajas con remoto)
 2. `git log --oneline --decorate -n 8`

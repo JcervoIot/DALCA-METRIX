@@ -6,6 +6,9 @@
   "scripts": {
     "prestart": "node scripts/preflight-schema.mjs",
     "reminder:update": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/reminder-update.ps1 -Minutes 20",
+    "checkpoint:create": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/git-checkpoint.ps1",
+    "checkpoint:list": "git tag -l \"checkpoint-*\" --sort=-creatordate",
+    "checkpoint:restore": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/git-restore-checkpoint.ps1",
     "test": "echo \"Error: no test specified\" && exit 1",
     "regression:week1": "node scripts/regression-week1.mjs",
     "seed": "tsx prisma/seed.ts",
