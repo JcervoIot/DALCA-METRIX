@@ -1,0 +1,12 @@
+{
+    "chat.tools.terminal.autoApprove": {
+        "/^node tmp/inspect_columns\\.js$/": {
+            "approve": true,
+            "matchCommandLine": true
+        },
+        "/^node tmp/apply_sql_files\\.js$/": {
+            "approve": true,
+            "matchCommandLine": true
+        }
+    }
+}

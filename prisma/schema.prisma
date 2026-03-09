@@ -1,0 +1,352 @@
+// 1. CONFIGURACIÓN DEL MOTOR
+datasource db {
+  provider = "postgresql"
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// --- BLOQUE 1: CATÁLOGO TÉCNICO (EL "SABER HACER") ---
+
+model Material {
+  id          String  @id @default(uuid())
+  marca       String // Ej: Toxement, Edil
+  nombre      String  @unique
+  categoria   String // Ej: IMPERMEABILIZANTE, ADITIVO, SELLADOR
+  descripcion String?
+  categoriaId                String?
+  familiaTecnica             String? // Ej: CEMENTANTE, ADITIVO, AGREGADO
+  familiaTecnicaId           String?
+  subfamiliaTecnica          String? // Ej: CEMENTO PORTLAND, SUPERPLASTIFICANTE
+  subfamiliaTecnicaId        String?
+  rolRecetaSugerido          String? // Ej: BASE, ACTIVADOR, MODIFICADOR
+  rolRecetaSugeridoId        String?
+  tiposDependenciaPermitidos String? // CSV en mayúsculas (RELACION_INSUMO,RENDIMIENTO_AREA,...)
+  dependeDeMaterialBaseId    String? // Para insumos no-BASE: referencia sugerida a un insumo base
+  ordenCatalogo              Int     @default(0)
+  activo                     Boolean @default(true)
+  marcadoParaBorrar          Boolean @default(false)
+  fechaMarcadoBorrado        DateTime?
+
+  // Unidad y Presentación
+  unidadComercial String // Ej: SACO, CUÑETE, ROLLO
+  contenidoNeto   Float // Ej: 25 (en kg o lt)
+  unidadMedida    String // Ej: KG, LT, GAL
+
+  // Logística y Transporte
+  pesoBruto Float // Para cálculo de flete (kg)
+
+  // Ingeniería de Rendimiento
+  tipoRendimiento     String  @default("M2_UNIDAD") // M2_UNIDAD | ML_UNIDAD | M3_UNIDAD | DOSIS_CEMENTO_PCT | MANUAL
+  rendimientoTeorico  Float? // Valor según tipoRendimiento
+  desperdicioSugerido Float  @default(0.05) // % extra (0.05 = 5%)
+
+  // Relaciones
+  sistemas          SistemaConstructivo[]
+  recursosAsignados AsignacionRecurso[]
+  actividades       ActividadTemplate[]
+  distribuidores    Suministro[] // Quién provee este producto
+  templateInsumos   TemplateInsumo[]
+  categoriaRef      MaterialCategoria?          @relation(fields: [categoriaId], references: [id])
+  familiaRef        MaterialFamiliaTecnica?     @relation(fields: [familiaTecnicaId], references: [id])
+  subfamiliaRef     MaterialSubfamiliaTecnica?  @relation(fields: [subfamiliaTecnicaId], references: [id])
+  rolRecetaRef      MaterialRolReceta?          @relation(fields: [rolRecetaSugeridoId], references: [id])
+  dependeDeMaterialBase Material? @relation("MaterialBaseDependency", fields: [dependeDeMaterialBaseId], references: [id], onDelete: SetNull)
+  materialesDependientes Material[] @relation("MaterialBaseDependency")
+}
+
+model MaterialCategoria {
+  id      String @id @default(uuid())
+  nombre  String @unique
+  creadoEn DateTime @default(now())
+
+  familias  MaterialFamiliaTecnica[]
+  materiales Material[]
+}
+
+model MaterialFamiliaTecnica {
+  id          String @id @default(uuid())
+  nombre      String @unique
+  categoriaId String?
+  creadoEn    DateTime @default(now())
+
+  categoria   MaterialCategoria? @relation(fields: [categoriaId], references: [id])
+  subfamilias MaterialSubfamiliaTecnica[]
+  materiales  Material[]
+}
+
+model MaterialSubfamiliaTecnica {
+  id        String @id @default(uuid())
+  nombre    String @unique
+  familiaId String?
+  creadoEn  DateTime @default(now())
+
+  familia   MaterialFamiliaTecnica? @relation(fields: [familiaId], references: [id])
+  materiales Material[]
+}
+
+model MaterialRolReceta {
+  id      String @id @default(uuid())
+  codigo  String @unique
+  nombre  String
+  creadoEn DateTime @default(now())
+
+  materiales Material[]
+}
+
+model Distribuidor {
+  id             String  @id @default(uuid())
+  nombre         String  @unique
+  origen         String  @default("NACIONAL") // NACIONAL o IMPORTADO
+  ubicacionBase  String? // Ciudad/Región para flete
+  contactoNombre String? // Ejecutivo de ventas
+  telefono       String?
+  email          String?
+  confiabilidad  Int     @default(5) // 1-5 estrellas
+
+  productos Suministro[] // Qué productos ofrece
+}
+
+model Suministro {
+  id              String   @id @default(uuid())
+  materialId      String
+  distribuidorId  String
+  precioCompraUSD Float
+  disponibilidad  Boolean  @default(true)
+  fechaUpdate     DateTime @default(now())
+
+  material     Material     @relation(fields: [materialId], references: [id])
+  distribuidor Distribuidor @relation(fields: [distribuidorId], references: [id])
+
+  @@unique([materialId, distribuidorId]) // Un par único material-distribuidor
+}
+
+model Consumible {
+  id              String @id @default(uuid())
+  nombre          String @unique
+  unidad          String // BOMBONA, UNIDAD
+  costoUnitario   Float
+  rendimientoBase Float
+
+  actividades       ActividadTemplate[]
+  recursosAsignados AsignacionRecurso[]
+}
+
+model Equipo {
+  id              String  @id @default(uuid())
+  codigo          String? @unique // Ej: EQ-MEZ-01
+  nombre          String  @unique // Ej: Mezcladora de Concreto 1 Saco
+  categoria       String? // Ej: MAQUINARIA PESADA, EQUIPO LIGERO, ANDAMIOS
+  tarifaDiaria    Float? // Costo de alquiler/depreciación por día
+  costoDia        Float // Compatibilidad con motores actuales
+  tipoPertenencia String? // Ej: PROPIO o ALQUILADO
+  descripcion     String?
+
+  actividades       ActividadTemplate[]
+  recursosAsignados AsignacionRecurso[]
+}
+
+model Personal {
+  id     String @id @default(uuid())
+  nombre String
+  equipo String // GESTION, SUPERVISION, OPERATIVO
+  nivel  String @default("JOURNEYMAN") // MASTER, JOURNEYMAN, APPRENTICE
+
+  // Relación con especialidad principal
+  especialidadId String?
+  especialidad   Especialidad? @relation(fields: [especialidadId], references: [id])
+
+  certificacion String? // Ej: Certificación Toxement
+  puntuacion    Float   @default(5.0) // 1.0 a 5.0
+  costoDia      Float
+  disponible    Boolean @default(true)
+
+  asignaciones AsignacionPersonal[]
+}
+
+model Especialidad {
+  id       String     @id @default(uuid())
+  nombre   String     @unique // Ej: Impermeabilización, Plomería
+  sector   String? // Ej: MEP, Obras Civiles
+  personal Personal[]
+}
+
+// --- BLOQUE 2: PLANTILLAS Y SISTEMAS (TÉCNICO) ---
+
+model SistemaConstructivo {
+  id          String              @id @default(uuid())
+  nombre      String              @unique
+  descripcion String?
+  materiales  Material[]
+  actividades ActividadTemplate[]
+}
+
+model ActividadTemplate {
+  id                String  @id @default(uuid())
+  codigo            String  @unique // Ej: IMP-001
+  nombre            String
+  descripcion       String? // Descripción detallada de la actividad
+  categoria         String? // Ej: PREPARACION, ESTRUCTURA, ACABADOS, INSTALACIONES
+  rendimientoM2Dia  Float // Rendimiento de referencia
+  costoCuadrillaDia Float? // Costo base sugerido
+
+  sistemaId          String?
+  sistema            SistemaConstructivo? @relation(fields: [sistemaId], references: [id])
+  arquetipo          String               @default("AREA")
+  variablesJSON      String               @default("[]") // Ej: [{ id: "espesor", label: "Espesor (cm)" }]
+  formulaVolumenBase String               @default("Area") // Fórmula para mathjs
+  insumosDinamicos   TemplateInsumo[]
+
+  // Instancias creadas a partir de esta plantilla
+  tareas       Tarea[]
+  material     Material?   @relation(fields: [materialId], references: [id])
+  materialId   String?
+  consumible   Consumible? @relation(fields: [consumibleId], references: [id])
+  consumibleId String?
+  equipo       Equipo?     @relation(fields: [equipoId], references: [id])
+  equipoId     String?
+}
+
+// --- BLOQUE 3: EJECUCIÓN DE PROYECTOS (LA INSTANCIA) ---
+
+model Proyecto {
+  id              String   @id @default(uuid())
+  nombre          String
+  cliente         String
+  ubicacion       String?
+  telefonoCliente String?
+  cargoCliente    String?
+  encargadoDalca  String? // Responsable por parte de DALCA
+  margenUtilidad  Float    @default(0.20)
+  fechaCreacion   DateTime @default(now())
+
+  espacios Espacio[]
+
+  // Horarios de atención / Operatividad
+  horarioSemanalDiurno   Boolean @default(true)
+  horarioSemanalNocturno Boolean @default(false)
+  horarioFindeDiurno     Boolean @default(false)
+  horarioFindeNocturno   Boolean @default(false)
+  diasSeleccionados      String? // Array de días seleccionados [LUN, MAR, etc.]
+}
+
+model Espacio {
+  id                  String  @id @default(uuid())
+  nombre              String // Ej: "PH Terraza Norte"
+  area                Float
+  perimetro           Float
+  ancho               Float?
+  largo               Float?
+  perimetroModificado Boolean @default(false)
+  volumenBrocal       Float   @default(0.0)
+
+  proyectoId String
+  proyecto   Proyecto @relation(fields: [proyectoId], references: [id])
+  tareas     Tarea[]
+}
+
+model Tarea {
+  id         String  @id @default(uuid())
+  nombre     String? // Si es ad-hoc, se usa esto
+  espacioId  String
+  templateId String? // Si viene de una actividad predefinida
+
+  // Lógica de Ruta Crítica (CPM)
+  duracionDias     Float     @default(1.0)
+  inicioTemprano   DateTime?
+  finTemprano      DateTime?
+  inicioTardio     DateTime?
+  finTardio        DateTime?
+  holgura          Float     @default(0.0)
+  esCritica        Boolean   @default(false)
+  valoresDinamicos String?   @default("{}") // Ej: {"espesor": 5}
+
+  // Relaciones
+  espacio  Espacio            @relation(fields: [espacioId], references: [id])
+  template ActividadTemplate? @relation(fields: [templateId], references: [id])
+
+  // Dependencias (Ruta Crítica)
+  predecesoras DependenciaTarea[] @relation("DependenciaHacia")
+  sucesoras    DependenciaTarea[] @relation("DependenciaDesde")
+
+  // Recursos dinámicos en obra
+  recursos   AsignacionRecurso[]
+  cuadrillas CuadrillaTarea[]
+  personal   AsignacionPersonal[]
+}
+
+model DependenciaTarea {
+  id   String @id @default(uuid())
+  tipo String @default("FIN_A_INICIO") // SS, SF, FS, FF
+  lag  Float  @default(0.0) // Tiempo de espera
+
+  predecesoraId String
+  sucesoraId    String
+
+  predecesora Tarea @relation("DependenciaDesde", fields: [predecesoraId], references: [id])
+  sucesora    Tarea @relation("DependenciaHacia", fields: [sucesoraId], references: [id])
+}
+
+// --- BLOQUE 4: RECURSOS DINÁMICOS Y MANO DE OBRA ---
+
+model CuadrillaTarea {
+  id               String @id @default(uuid())
+  nombre           String // Ej: "Cuadrilla A - Especialistas"
+  costoDia         Float
+  cantidadPersonas Int    @default(2)
+  tareaId          String
+  tarea            Tarea  @relation(fields: [tareaId], references: [id])
+}
+
+model AsignacionPersonal {
+  id         String @id @default(uuid())
+  tareaId    String
+  personalId String
+  costoDia   Float // Congelado
+
+  tarea    Tarea    @relation(fields: [tareaId], references: [id])
+  personal Personal @relation(fields: [personalId], references: [id])
+}
+
+model AsignacionRecurso {
+  id            String  @id @default(uuid())
+  tareaId       String
+  materialId    String?
+  equipoId      String?
+  consumibleId  String?
+  cantidad      Float
+  costoUnitario Float // Se congela el precio del catálogo al momento de asignar
+
+  tarea      Tarea       @relation(fields: [tareaId], references: [id])
+  material   Material?   @relation(fields: [materialId], references: [id])
+  equipo     Equipo?     @relation(fields: [equipoId], references: [id])
+  consumible Consumible? @relation(fields: [consumibleId], references: [id])
+}
+
+model TemplateInsumo {
+  id             String @id @default(uuid())
+  templateId     String
+  materialId     String
+  formulaConsumo String // Ej: "ResultadoBase * 7 * 1.15"
+  tipoDependenciaCalculo String @default("POR_RESULTADO_BASE") // POR_RESULTADO_BASE | RELACION_INSUMO | RENDIMIENTO_AREA | RELACION_ESTEQUIOMETRICA | RENDIMIENTO_UNIDAD | MANUAL
+  dependeDeMaterialId String?
+  ordenCalculo Int @default(0)
+
+  template ActividadTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  material Material          @relation(fields: [materialId], references: [id])
+
+  @@map("templates_insumos")
+}
+
+// --- BLOQUE 5: PARÁMETROS MAESTROS ---
+
+model ParametrosMaestros {
+  id                Int   @id @default(1)
+  espesorMorteroCm  Float @default(1.0)
+  desperdicioGlobal Float @default(1.10)
+  sacosCementoPorM3 Float @default(7.0)
+  arenaPorM3        Float @default(1.15)
+  dosificPlastol    Float @default(1.0)
+  fibraPorM3        Float @default(0.6)
+}
