@@ -2,6 +2,13 @@
 
 Fecha: 2026-03-05
 
+## Anexo operativo (2026-03-09)
+
+- Diseno tecnico ejecutable de catalogo de insumos experto:
+  - `docs/DISENO_TECNICO_EJECUTABLE_CATALOGO_INSUMOS.md`
+
+Este anexo define delta de esquema, precedencias de motor, contratos API, plan por sprints, pruebas y rollback para ejecutar la evolucion sin romper V3.
+
 ## 1) Criterios de éxito (no negociables)
 
 1) El flujo actual **Proyecto -> UO -> Tarea -> APU** sigue operativo en todo momento.

@@ -13,6 +13,7 @@
     "session:start": "npm run session:context && npm run reminder:update",
     "test": "echo \"Error: no test specified\" && exit 1",
     "regression:week1": "node scripts/regression-week1.mjs",
+    "smoke:material-tech": "node scripts/smoke-material-tech.mjs",
     "seed": "tsx prisma/seed.ts",
     "dev": "vite",
     "server": "tsx --watch src/server.ts",

@@ -72,12 +72,17 @@ function App() {
     }, []);
     const [projects, setProjects] = useState<any[]>([]);
     const [materials, setMaterials] = useState<any[]>([]);
+    const [materialTechCatalog, setMaterialTechCatalog] = useState<any[]>([]);
     const [equipment, setEquipment] = useState<any[]>([]);
     const [templates, setTemplates] = useState<any[]>([]);
     const [personal, setPersonal] = useState<any[]>([]);
     const [distribuidores, setDistribuidores] = useState<any[]>([]);
     const [especialidades, setEspecialidades] = useState<any[]>([]);
     const [categories, setCategories] = useState<string[]>(['IMPERMEABILIZANTE', 'ADITIVO', 'SELLADOR', 'EPÓXICO']);
+    const [materialFamiliesMaster, setMaterialFamiliesMaster] = useState<any[]>([]);
+    const [materialSubfamiliesMaster, setMaterialSubfamiliesMaster] = useState<any[]>([]);
+    const [materialRolesMaster, setMaterialRolesMaster] = useState<any[]>([]);
+    const [materialBrands, setMaterialBrands] = useState<string[]>([]);
     const [templateToolCategoryFilter, setTemplateToolCategoryFilter] = useState<string>('ALL');
 
     const pointerDragMaterialRef = useRef<{ materialId: string; subgroupKey: string; subgroupItems: any[] } | null>(null);
@@ -159,6 +164,7 @@ function App() {
     const [newMaterial, setNewMaterial] = useState({
         nombre: '', marca: '', categoria: '', unidadComercial: '',
         familiaTecnica: '', subfamiliaTecnica: '', rolRecetaSugerido: '', tiposDependenciaPermitidos: '', dependeDeMaterialBaseId: '',
+        materialTecnicoId: '', prioridadProveedor: '99', precioReferencial: '0',
         contenidoNeto: '0', unidadMedida: 'KG', pesoBruto: '0',
         tipoRendimiento: 'M2_UNIDAD',
         rendimientoTeorico: '0', desperdicioSugerido: '0.05'
@@ -182,6 +188,8 @@ function App() {
     const [expandedEquipmentCategories, setExpandedEquipmentCategories] = useState<Set<string>>(new Set());
     const [newSuministro, setNewSuministro] = useState({ distribuidorId: '', precioUnitario: '0' });
     const [editingMaterial, setEditingMaterial] = useState<any>(null);
+    const [editingMaterialDependencies, setEditingMaterialDependencies] = useState<any[]>([]);
+    const [editingMaterialCompatibility, setEditingMaterialCompatibility] = useState<any[]>([]);
 
     // Modulo experto (D2-D6) visible en UI
     const [expertRecommendationInput, setExpertRecommendationInput] = useState({
@@ -254,11 +262,35 @@ function App() {
 
     const normalizeUpperLabel = (value: any): string => String(value || '').trim().toUpperCase();
 
-    const parseAllowedDependencyTypes = (rawValue: any): string[] =>
+    const allowedDependencyTypeValues: Set<string> = new Set(
+        dependenciaCalculoOptions.map((option) => option.value)
+    );
+
+    const parseAllowedDependencyTypes = (rawValue: any): string[] => {
+        const unique = new Set<string>();
         String(rawValue || '')
             .split(',')
             .map((token) => normalizeUpperLabel(token))
-            .filter((token) => !!token);
+            .filter((token) => !!token && allowedDependencyTypeValues.has(token))
+            .forEach((token) => unique.add(token));
+        return Array.from(unique);
+    };
+
+    const serializeAllowedDependencyTypes = (rawValue: any): string =>
+        parseAllowedDependencyTypes(rawValue).join(',');
+
+    const toggleAllowedDependencyType = (rawValue: any, typeValue: string): string => {
+        const normalized = normalizeUpperLabel(typeValue);
+        if (!allowedDependencyTypeValues.has(normalized)) {
+            return serializeAllowedDependencyTypes(rawValue);
+        }
+
+        const current = parseAllowedDependencyTypes(rawValue);
+        if (current.includes(normalized)) {
+            return current.filter((item) => item !== normalized).join(',');
+        }
+        return [...current, normalized].join(',');
+    };
 
     const normalizeMaterialRecipeRole = (material: any): string =>
         normalizeUpperLabel(material?.rolRecetaSugerido || material?.rolRecetaRef?.nombre || '');
@@ -314,6 +346,20 @@ function App() {
                 return await fallbackResponse.json();
             }
             throw new Error(`No se pudo conectar con API general en ${path}`);
+        }
+    };
+
+    const apiFetchWithFallback = async (path: string, init?: RequestInit) => {
+        const primary = `${API_URL}${path}`;
+        const fallback = `${API_URL_FALLBACK}${path}`;
+
+        try {
+            return await fetch(primary, init);
+        } catch {
+            if (API_URL_FALLBACK !== API_URL) {
+                return await fetch(fallback, init);
+            }
+            throw new Error(`No se pudo conectar con API en ${path}`);
         }
     };
 
@@ -388,36 +434,57 @@ function App() {
             .sort((a, b) => a.localeCompare(b));
     }, [categories, materials]);
 
+    const materialBrandOptions = useMemo(() => {
+        const base = Array.isArray(materialBrands) ? materialBrands : [];
+        const fromMaterials = (materials || [])
+            .map((item: any) => String(item?.marca || '').trim())
+            .filter((value: string) => !!value)
+            .map((value: string) => value.replace(/\s+/g, ' ').toUpperCase());
+
+        return Array.from(new Set([...base.map((value: string) => String(value || '').trim().replace(/\s+/g, ' ').toUpperCase()), ...fromMaterials]))
+            .filter((value: string) => !!value)
+            .sort((a, b) => a.localeCompare(b));
+    }, [materialBrands, materials]);
+
     const materialFamilyOptions = useMemo(() => {
+        const base = (materialFamiliesMaster || [])
+            .map((item: any) => String(item?.nombre || '').trim())
+            .filter((value: string) => !!value)
+            .map((value: string) => value.toUpperCase());
+
         return Array.from(
             new Set(
-                (materials || [])
+                [...base, ...(materials || [])
                     .map((item: any) => String(item?.familiaTecnica || '').trim())
                     .filter((value: string) => !!value)
-                    .map((value: string) => value.toUpperCase())
+                    .map((value: string) => value.toUpperCase())]
             )
         ).sort((a, b) => a.localeCompare(b));
-    }, [materials]);
+    }, [materials, materialFamiliesMaster]);
 
     const materialSubfamilyOptions = useMemo(() => {
+        const base = (materialSubfamiliesMaster || [])
+            .map((item: any) => String(item?.nombre || '').trim())
+            .filter((value: string) => !!value)
+            .map((value: string) => value.toUpperCase());
+
         return Array.from(
             new Set(
-                (materials || [])
+                [...base, ...(materials || [])
                     .map((item: any) => String(item?.subfamiliaTecnica || '').trim())
                     .filter((value: string) => !!value)
-                    .map((value: string) => value.toUpperCase())
+                    .map((value: string) => value.toUpperCase())]
             )
         ).sort((a, b) => a.localeCompare(b));
-    }, [materials]);
+    }, [materials, materialSubfamiliesMaster]);
 
-    const roleOptions = [
-        'BASE',
-        'DEPENDIENTE',
-        'MODIFICADOR',
-        'REFUERZO',
-        'ACABADO',
-        'COMPLEMENTARIO',
-    ] as const;
+    const roleOptions = useMemo(() => {
+        const defaults = ['BASE', 'DEPENDIENTE', 'MODIFICADOR', 'REFUERZO', 'ACABADO', 'COMPLEMENTARIO'];
+        const fromMaster = (materialRolesMaster || [])
+            .map((item: any) => String(item?.codigo || item?.nombre || '').trim().toUpperCase())
+            .filter((value: string) => !!value);
+        return Array.from(new Set([...defaults, ...fromMaster])).sort((a, b) => a.localeCompare(b));
+    }, [materialRolesMaster]);
 
     const materialStructureGroups = useMemo(() => {
         const deriveMaterialStructure = (material: any) => {
@@ -504,6 +571,100 @@ function App() {
             })
             .sort((a, b) => a.family.localeCompare(b.family));
     }, [materials]);
+
+    const materialStructureGroupsSafe = useMemo(() => {
+        if (materialStructureGroups.length > 0) return materialStructureGroups;
+        if (!Array.isArray(materials) || materials.length === 0) return [] as any[];
+
+        const fallbackItems = [...materials]
+            .sort((a: any, b: any) => {
+                const orderA = Number(a?.ordenCatalogo ?? 0);
+                const orderB = Number(b?.ordenCatalogo ?? 0);
+                if (orderA !== orderB) return orderA - orderB;
+                return String(a?.nombre || '').localeCompare(String(b?.nombre || ''));
+            })
+            .map((item: any) => ({
+                ...item,
+                __structure: item?.__structure || {
+                    family: 'CATALOGO',
+                    subfamily: 'GENERAL',
+                    role: normalizeUpperLabel(item?.rolRecetaSugerido || ''),
+                },
+            }));
+
+        return [{
+            family: 'CATALOGO',
+            total: fallbackItems.length,
+            subfamilies: [{ subfamily: 'GENERAL', total: fallbackItems.length, items: fallbackItems }],
+        }];
+    }, [materialStructureGroups, materials]);
+
+    const editingMaterialTecnicoId = String(editingMaterial?.materialTecnicoId || '').trim();
+
+    const editingMaterialTechMeta = useMemo(() => {
+        if (!editingMaterialTecnicoId) return null;
+        return (materialTechCatalog || []).find((item: any) => String(item?.id || '') === editingMaterialTecnicoId) || null;
+    }, [materialTechCatalog, editingMaterialTecnicoId]);
+
+    const editingMaterialCommercialOptions = useMemo(() => {
+        if (!editingMaterialTecnicoId) return [] as any[];
+
+        const getBestPrice = (material: any) => {
+            const rows = Array.isArray(material?.distribuidores) ? material.distribuidores : [];
+            const prices = rows
+                .map((row: any) => Number(row?.precioUnitario ?? row?.precioCompraUSD ?? 0))
+                .filter((price: number) => Number.isFinite(price) && price > 0);
+            if (prices.length > 0) return Math.min(...prices);
+            const ref = Number(material?.precioReferencial ?? 0);
+            return Number.isFinite(ref) && ref > 0 ? ref : 0;
+        };
+
+        return (materials || [])
+            .filter((item: any) => String(item?.materialTecnicoId || '').trim() === editingMaterialTecnicoId)
+            .map((item: any) => ({ ...item, __bestPrice: getBestPrice(item) }))
+            .sort((a: any, b: any) => {
+                const aTox = String(a?.marca || '').toUpperCase().includes('TOXEMENT') ? 1 : 0;
+                const bTox = String(b?.marca || '').toUpperCase().includes('TOXEMENT') ? 1 : 0;
+                if (aTox !== bTox) return bTox - aTox;
+                if (Number(a.__bestPrice || 0) !== Number(b.__bestPrice || 0)) {
+                    const pa = Number(a.__bestPrice || 0) || Number.MAX_SAFE_INTEGER;
+                    const pb = Number(b.__bestPrice || 0) || Number.MAX_SAFE_INTEGER;
+                    return pa - pb;
+                }
+                return String(a?.nombre || '').localeCompare(String(b?.nombre || ''));
+            });
+    }, [materials, editingMaterialTecnicoId]);
+
+    useEffect(() => {
+        let cancelled = false;
+
+        const loadMaterialTechRelations = async () => {
+            if (!editingMaterialTecnicoId) {
+                setEditingMaterialDependencies([]);
+                setEditingMaterialCompatibility([]);
+                return;
+            }
+
+            const [depRes, compRes] = await Promise.allSettled([
+                apiFetchJson(`/material-tech/${editingMaterialTecnicoId}/dependencies`),
+                apiFetchJson(`/material-tech/${editingMaterialTecnicoId}/compatibility`),
+            ]);
+
+            if (cancelled) return;
+
+            setEditingMaterialDependencies(
+                depRes.status === 'fulfilled' && Array.isArray(depRes.value) ? depRes.value : []
+            );
+            setEditingMaterialCompatibility(
+                compRes.status === 'fulfilled' && Array.isArray(compRes.value) ? compRes.value : []
+            );
+        };
+
+        void loadMaterialTechRelations();
+        return () => {
+            cancelled = true;
+        };
+    }, [editingMaterialTecnicoId]);
 
     const breadcrumbSegments = ['Pantalla Principal'];
     if (activeTab && tabLabels[activeTab]) {
@@ -1414,7 +1575,7 @@ function App() {
             return;
         }
 
-        setEditingMaterial(material);
+        openMaterialDetail(material);
         setActiveTab('materials');
     };
 
@@ -1965,7 +2126,23 @@ function App() {
         dynamicSupplies.forEach((insumo: any, index: number) => {
             const material = insumo?.material || materials.find((m: any) => m.id === insumo?.materialId);
             const formula = (insumo?.formulaConsumo || 'ResultadoBase').toString();
-            const cantidadTeorica = toSafeNumber(evaluateFormulaUnsafe(formula, formulaScope), 0);
+            const normalizedFormula = formula.trim().toUpperCase();
+            const hasGenericFormula =
+                !formula.trim() ||
+                normalizedFormula === 'RESULTADOBASE' ||
+                normalizedFormula === 'RESULTADO_BASE' ||
+                normalizedFormula === 'AREA';
+
+            // If template formula is generic, prefer material rendimiento logic (area/perimeter/volume based).
+            const autoFromRendimiento = material ? getAutoMaterialQuantity(material, formulaScope) : { quantity: null as number | null };
+            const cantidadTeorica = hasGenericFormula
+                ? (() => {
+                    const desperdicioPct = Math.max(0, toSafeNumber(material?.desperdicioSugerido, 0));
+                    const autoReal = toSafeNumber(autoFromRendimiento.quantity, 0);
+                    if (autoReal <= 0) return 0;
+                    return autoReal / (1 + desperdicioPct);
+                })()
+                : toSafeNumber(evaluateFormulaUnsafe(formula, formulaScope), 0);
             const desperdicioPct = toSafeNumber(material?.desperdicioSugerido, 0);
             const unidadComercial = material?.unidadComercial || material?.unidadMedida || 'UND';
             const isDiscreteUnit = isDiscreteCommercialUnit(unidadComercial);
@@ -2560,6 +2737,12 @@ function App() {
             const loaders = [
                 { key: 'projects', path: '/projects' },
                 { key: 'materials', path: '/materials' },
+                { key: 'materialBrands', path: '/material-brands' },
+                { key: 'materialCategories', path: '/material-categories' },
+                { key: 'materialFamilies', path: '/material-families' },
+                { key: 'materialSubfamilies', path: '/material-subfamilies' },
+                { key: 'materialRoles', path: '/material-roles' },
+                { key: 'materialTechCatalog', path: '/material-tech' },
                 { key: 'equipment', path: '/equipment' },
                 { key: 'templates', path: '/templates' },
                 { key: 'personal', path: '/personal' },
@@ -2587,6 +2770,20 @@ function App() {
 
             setProjects(byKey.projects || []);
             setMaterials(byKey.materials || []);
+            setMaterialBrands(
+                (byKey.materialBrands || [])
+                    .map((item: any) => normalizeCatalogLabel(item?.nombre))
+                    .filter((value: string) => !!value)
+            );
+            setCategories(
+                (byKey.materialCategories || [])
+                    .map((item: any) => normalizeCatalogLabel(item?.nombre))
+                    .filter((value: string) => !!value)
+            );
+            setMaterialFamiliesMaster(Array.isArray(byKey.materialFamilies) ? byKey.materialFamilies : []);
+            setMaterialSubfamiliesMaster(Array.isArray(byKey.materialSubfamilies) ? byKey.materialSubfamilies : []);
+            setMaterialRolesMaster(Array.isArray(byKey.materialRoles) ? byKey.materialRoles : []);
+            setMaterialTechCatalog(byKey.materialTechCatalog || []);
             setEquipment(byKey.equipment || []);
             setTemplates(byKey.templates || []);
             setPersonal(byKey.personal || []);
@@ -2817,18 +3014,20 @@ function App() {
 
     const handleDeleteTask = async (taskId: string) => {
         try {
-            const res = await fetch(`${API_URL}/tasks/${taskId}`, {
+            const res = await apiFetchWithFallback(`/tasks/${taskId}`, {
                 method: 'DELETE'
             });
 
             if (res.ok) {
                 addLog('Actividad eliminada correctamente', 'success');
+                loadInitialData();
                 if (selectedProject) fetchProjectAnalysis(selectedProject.id);
             } else {
-                addLog('Error al eliminar actividad', 'error');
+                const err = await res.json().catch(() => ({}));
+                addLog(err?.error || 'Error al eliminar actividad', 'error');
             }
-        } catch (err) {
-            addLog('Error crítico al eliminar actividad', 'error');
+        } catch (err: any) {
+            addLog(`Error crítico al eliminar actividad: ${err?.message || err}`, 'error');
         }
     };
 
@@ -2840,17 +3039,22 @@ function App() {
         }
 
         try {
-            const res = await fetch(`${API_URL}/materials/${editingMaterial.id}`, {
+            const payload = normalizeMaterialPayload(editingMaterial);
+            const res = await apiFetchWithFallback(`/materials/${editingMaterial.id}`, {
                 method: 'PUT',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(editingMaterial)
+                body: JSON.stringify(payload)
             });
 
             if (res.ok) {
                 addLog(`Insumo actualizado: ${editingMaterial.nombre}`, 'success');
                 setEditingMaterial(null);
-                const m = await fetch(`${API_URL}/materials`).then(r => r.json());
-                setMaterials(m);
+                try {
+                    const m = await apiFetchJson('/materials');
+                    setMaterials(Array.isArray(m) ? m : []);
+                } catch {
+                    addLog('Insumo actualizado, pero no se pudo refrescar el catálogo inmediatamente.', 'info');
+                }
                 return;
             }
 
@@ -3188,6 +3392,584 @@ function App() {
             .replace(/\s+/g, ' ')
             .trim();
 
+    const normalizeCatalogLabel = (value: any) =>
+        String(value || '')
+            .trim()
+            .replace(/\s+/g, ' ')
+            .toUpperCase();
+
+    const handleCreateMaterialBrand = async () => {
+        const raw = prompt('Ingrese nueva MARCA/FABR:');
+        if (raw === null) return;
+
+        const normalized = normalizeCatalogLabel(raw);
+        if (!normalized) {
+            addLog('La marca/fabricante no puede estar vacía.', 'error');
+            return;
+        }
+
+        try {
+            const res = await apiFetchWithFallback('/material-brands', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ nombre: normalized }),
+            });
+
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                addLog(err?.error || `No se pudo crear marca/fabricante (HTTP ${res.status})`, 'error');
+                return;
+            }
+
+            const brands = await apiFetchJson('/material-brands');
+            setMaterialBrands(
+                (Array.isArray(brands) ? brands : [])
+                    .map((item: any) => normalizeCatalogLabel(item?.nombre))
+                    .filter((value: string) => !!value)
+            );
+
+            setNewMaterial((prev: any) => ({ ...prev, marca: normalized }));
+            setEditingMaterial((prev: any) => (prev ? { ...prev, marca: normalized } : prev));
+            addLog(`Marca/Fabr registrada: ${normalized}`, 'success');
+        } catch (err: any) {
+            addLog(`Error al crear marca/fabricante: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleRenameMaterialBrand = async (currentValue?: any) => {
+        const current = normalizeCatalogLabel(
+            currentValue || editingMaterial?.marca || newMaterial?.marca || ''
+        );
+        if (!current) {
+            addLog('Seleccione una marca/fabricante para renombrar.', 'info');
+            return;
+        }
+
+        const rawNext = prompt('Nuevo nombre para MARCA/FABR:', current);
+        if (rawNext === null) return;
+        const next = normalizeCatalogLabel(rawNext);
+        if (!next) {
+            addLog('El nuevo nombre no puede estar vacío.', 'error');
+            return;
+        }
+
+        const target = (materialBrandOptions || []).find((value) => value === current);
+        if (!target) {
+            addLog('La marca/fabricante seleccionada no existe en el catálogo persistente.', 'error');
+            return;
+        }
+
+        try {
+            const catalogRows = await apiFetchJson('/material-brands');
+            const row = (Array.isArray(catalogRows) ? catalogRows : []).find(
+                (item: any) => normalizeCatalogLabel(item?.nombre) === target
+            );
+
+            if (!row?.id) {
+                addLog('No se pudo ubicar la marca/fabricante en BD para renombrar.', 'error');
+                return;
+            }
+
+            const res = await apiFetchWithFallback(`/material-brands/${row.id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ nombre: next }),
+            });
+
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                addLog(err?.error || `No se pudo renombrar marca/fabricante (HTTP ${res.status})`, 'error');
+                return;
+            }
+
+            const [brands, mats] = await Promise.all([
+                apiFetchJson('/material-brands'),
+                apiFetchJson('/materials'),
+            ]);
+
+            setMaterialBrands(
+                (Array.isArray(brands) ? brands : [])
+                    .map((item: any) => normalizeCatalogLabel(item?.nombre))
+                    .filter((value: string) => !!value)
+            );
+            setMaterials(Array.isArray(mats) ? mats : []);
+            setNewMaterial((prev: any) => ({
+                ...prev,
+                marca: normalizeCatalogLabel(prev?.marca) === current ? next : prev?.marca,
+            }));
+            setEditingMaterial((prev: any) =>
+                prev
+                    ? {
+                        ...prev,
+                        marca: normalizeCatalogLabel(prev?.marca) === current ? next : prev?.marca,
+                    }
+                    : prev
+            );
+            addLog(`Marca/Fabr actualizada en BD: ${current} -> ${next}`, 'success');
+        } catch (err: any) {
+            addLog(`Error al renombrar marca/fabricante: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleDeleteMaterialBrand = async (currentValue?: any) => {
+        const current = normalizeCatalogLabel(
+            currentValue || editingMaterial?.marca || newMaterial?.marca || ''
+        );
+        if (!current) {
+            addLog('Seleccione una marca/fabricante para eliminar.', 'info');
+            return;
+        }
+
+        if (!confirm(`¿Eliminar MARCA/FABR "${current}" del catálogo normalizado?`)) return;
+
+        try {
+            const catalogRows = await apiFetchJson('/material-brands');
+            const row = (Array.isArray(catalogRows) ? catalogRows : []).find(
+                (item: any) => normalizeCatalogLabel(item?.nombre) === current
+            );
+
+            if (!row?.id) {
+                addLog('No se encontró la marca/fabricante en BD.', 'error');
+                return;
+            }
+
+            const res = await apiFetchWithFallback(`/material-brands/${row.id}`, {
+                method: 'DELETE',
+            });
+
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                addLog(err?.error || `No se pudo eliminar marca/fabricante (HTTP ${res.status})`, 'error');
+                return;
+            }
+
+            const brands = await apiFetchJson('/material-brands');
+            setMaterialBrands(
+                (Array.isArray(brands) ? brands : [])
+                    .map((item: any) => normalizeCatalogLabel(item?.nombre))
+                    .filter((value: string) => !!value)
+            );
+            setNewMaterial((prev: any) => ({
+                ...prev,
+                marca: normalizeCatalogLabel(prev?.marca) === current ? '' : prev?.marca,
+            }));
+            setEditingMaterial((prev: any) =>
+                prev
+                    ? {
+                        ...prev,
+                        marca: normalizeCatalogLabel(prev?.marca) === current ? '' : prev?.marca,
+                    }
+                    : prev
+            );
+            addLog(`Marca/Fabr eliminada del catálogo BD: ${current}`, 'success');
+        } catch (err: any) {
+            addLog(`Error al eliminar marca/fabricante: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const refreshMaterialTaxonomyCatalogs = async () => {
+        const [cats, fams, subs, roles] = await Promise.all([
+            apiFetchJson('/material-categories'),
+            apiFetchJson('/material-families'),
+            apiFetchJson('/material-subfamilies'),
+            apiFetchJson('/material-roles'),
+        ]);
+
+        setCategories(
+            (Array.isArray(cats) ? cats : [])
+                .map((item: any) => normalizeCatalogLabel(item?.nombre))
+                .filter((value: string) => !!value)
+        );
+        setMaterialFamiliesMaster(Array.isArray(fams) ? fams : []);
+        setMaterialSubfamiliesMaster(Array.isArray(subs) ? subs : []);
+        setMaterialRolesMaster(Array.isArray(roles) ? roles : []);
+    };
+
+    const taxonomySelectionContext = (source: 'new' | 'edit') => {
+        const isEdit = source === 'edit';
+        const model = isEdit ? editingMaterial : newMaterial;
+        return {
+            source,
+            categoria: normalizeCatalogLabel(model?.categoria),
+            familia: normalizeCatalogLabel(model?.familiaTecnica),
+            subfamilia: normalizeCatalogLabel(model?.subfamiliaTecnica),
+            rol: normalizeRolRecetaUi(model?.rolRecetaSugerido),
+        };
+    };
+
+    const updateTaxonomySelection = (source: 'new' | 'edit', patch: Record<string, any>) => {
+        if (source === 'edit') {
+            setEditingMaterial((prev: any) => (prev ? { ...prev, ...patch } : prev));
+            return;
+        }
+        setNewMaterial((prev: any) => ({ ...prev, ...patch }));
+    };
+
+    const handleCreateMaterialCategory = async (source: 'new' | 'edit') => {
+        const raw = prompt('Nueva CATEGORÍA técnica:');
+        if (raw === null) return;
+        const nombre = normalizeCatalogLabel(raw);
+        if (!nombre) return addLog('La categoría no puede estar vacía.', 'error');
+
+        try {
+            const res = await apiFetchWithFallback('/material-categories', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nombre })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo crear categoría técnica', 'error');
+            }
+            await refreshMaterialTaxonomyCatalogs();
+            updateTaxonomySelection(source, { categoria: nombre });
+            addLog(`Categoría técnica registrada: ${nombre}`, 'success');
+        } catch (err: any) {
+            addLog(`Error al crear categoría técnica: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleRenameMaterialCategory = async (source: 'new' | 'edit') => {
+        const current = taxonomySelectionContext(source).categoria;
+        if (!current) return addLog('Selecciona una categoría para renombrar.', 'info');
+        const raw = prompt('Nuevo nombre para CATEGORÍA técnica:', current);
+        if (raw === null) return;
+        const nombre = normalizeCatalogLabel(raw);
+        if (!nombre) return addLog('El nuevo nombre de categoría no puede estar vacío.', 'error');
+
+        try {
+            const rows = await apiFetchJson('/material-categories');
+            const row = (Array.isArray(rows) ? rows : []).find((item: any) => normalizeCatalogLabel(item?.nombre) === current);
+            if (!row?.id) return addLog('No se encontró la categoría en catálogo maestro.', 'error');
+
+            const res = await apiFetchWithFallback(`/material-categories/${row.id}`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ nombre })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo renombrar categoría técnica', 'error');
+            }
+
+            const mats = await apiFetchJson('/materials');
+            setMaterials(Array.isArray(mats) ? mats : []);
+            await refreshMaterialTaxonomyCatalogs();
+            updateTaxonomySelection(source, { categoria: nombre });
+            addLog(`Categoría técnica actualizada: ${current} -> ${nombre}`, 'success');
+        } catch (err: any) {
+            addLog(`Error al renombrar categoría técnica: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleDeleteMaterialCategory = async (source: 'new' | 'edit') => {
+        const current = taxonomySelectionContext(source).categoria;
+        if (!current) return addLog('Selecciona una categoría para eliminar.', 'info');
+        if (!confirm(`¿Eliminar CATEGORÍA técnica "${current}"?`)) return;
+
+        try {
+            const rows = await apiFetchJson('/material-categories');
+            const row = (Array.isArray(rows) ? rows : []).find((item: any) => normalizeCatalogLabel(item?.nombre) === current);
+            if (!row?.id) return addLog('No se encontró la categoría en catálogo maestro.', 'error');
+
+            const res = await apiFetchWithFallback(`/material-categories/${row.id}`, { method: 'DELETE' });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo eliminar categoría técnica', 'error');
+            }
+
+            await refreshMaterialTaxonomyCatalogs();
+            updateTaxonomySelection(source, { categoria: '' });
+            addLog(`Categoría técnica eliminada: ${current}`, 'success');
+        } catch (err: any) {
+            addLog(`Error al eliminar categoría técnica: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleCreateMaterialFamily = async (source: 'new' | 'edit') => {
+        const ctx = taxonomySelectionContext(source);
+        const raw = prompt('Nueva FAMILIA técnica:');
+        if (raw === null) return;
+        const nombre = normalizeCatalogLabel(raw);
+        if (!nombre) return addLog('La familia técnica no puede estar vacía.', 'error');
+
+        try {
+            const res = await apiFetchWithFallback('/material-families', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ nombre, categoriaNombre: ctx.categoria || null })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo crear familia técnica', 'error');
+            }
+
+            await refreshMaterialTaxonomyCatalogs();
+            updateTaxonomySelection(source, { familiaTecnica: nombre });
+            addLog(`Familia técnica registrada: ${nombre}`, 'success');
+        } catch (err: any) {
+            addLog(`Error al crear familia técnica: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleRenameMaterialFamily = async (source: 'new' | 'edit') => {
+        const ctx = taxonomySelectionContext(source);
+        const current = ctx.familia;
+        if (!current) return addLog('Selecciona una familia para renombrar.', 'info');
+        const raw = prompt('Nuevo nombre para FAMILIA técnica:', current);
+        if (raw === null) return;
+        const nombre = normalizeCatalogLabel(raw);
+        if (!nombre) return addLog('El nuevo nombre de familia no puede estar vacío.', 'error');
+
+        try {
+            const rows = await apiFetchJson('/material-families');
+            const row = (Array.isArray(rows) ? rows : []).find((item: any) => normalizeCatalogLabel(item?.nombre) === current);
+            if (!row?.id) return addLog('No se encontró la familia en catálogo maestro.', 'error');
+
+            const res = await apiFetchWithFallback(`/material-families/${row.id}`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ nombre, categoriaNombre: ctx.categoria || null })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo renombrar familia técnica', 'error');
+            }
+
+            const mats = await apiFetchJson('/materials');
+            setMaterials(Array.isArray(mats) ? mats : []);
+            await refreshMaterialTaxonomyCatalogs();
+            updateTaxonomySelection(source, { familiaTecnica: nombre });
+            addLog(`Familia técnica actualizada: ${current} -> ${nombre}`, 'success');
+        } catch (err: any) {
+            addLog(`Error al renombrar familia técnica: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleDeleteMaterialFamily = async (source: 'new' | 'edit') => {
+        const current = taxonomySelectionContext(source).familia;
+        if (!current) return addLog('Selecciona una familia para eliminar.', 'info');
+        if (!confirm(`¿Eliminar FAMILIA técnica "${current}"?`)) return;
+
+        try {
+            const rows = await apiFetchJson('/material-families');
+            const row = (Array.isArray(rows) ? rows : []).find((item: any) => normalizeCatalogLabel(item?.nombre) === current);
+            if (!row?.id) return addLog('No se encontró la familia en catálogo maestro.', 'error');
+
+            const res = await apiFetchWithFallback(`/material-families/${row.id}`, { method: 'DELETE' });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo eliminar familia técnica', 'error');
+            }
+
+            await refreshMaterialTaxonomyCatalogs();
+            updateTaxonomySelection(source, { familiaTecnica: '' });
+            addLog(`Familia técnica eliminada: ${current}`, 'success');
+        } catch (err: any) {
+            addLog(`Error al eliminar familia técnica: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleCreateMaterialSubfamily = async (source: 'new' | 'edit') => {
+        const ctx = taxonomySelectionContext(source);
+        const raw = prompt('Nueva SUBFAMILIA técnica:');
+        if (raw === null) return;
+        const nombre = normalizeCatalogLabel(raw);
+        if (!nombre) return addLog('La subfamilia técnica no puede estar vacía.', 'error');
+
+        try {
+            const res = await apiFetchWithFallback('/material-subfamilies', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ nombre, familiaNombre: ctx.familia || null })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo crear subfamilia técnica', 'error');
+            }
+
+            await refreshMaterialTaxonomyCatalogs();
+            updateTaxonomySelection(source, { subfamiliaTecnica: nombre });
+            addLog(`Subfamilia técnica registrada: ${nombre}`, 'success');
+        } catch (err: any) {
+            addLog(`Error al crear subfamilia técnica: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleRenameMaterialSubfamily = async (source: 'new' | 'edit') => {
+        const ctx = taxonomySelectionContext(source);
+        const current = ctx.subfamilia;
+        if (!current) return addLog('Selecciona una subfamilia para renombrar.', 'info');
+        const raw = prompt('Nuevo nombre para SUBFAMILIA técnica:', current);
+        if (raw === null) return;
+        const nombre = normalizeCatalogLabel(raw);
+        if (!nombre) return addLog('El nuevo nombre de subfamilia no puede estar vacío.', 'error');
+
+        try {
+            const rows = await apiFetchJson('/material-subfamilies');
+            const row = (Array.isArray(rows) ? rows : []).find((item: any) => normalizeCatalogLabel(item?.nombre) === current);
+            if (!row?.id) return addLog('No se encontró la subfamilia en catálogo maestro.', 'error');
+
+            const res = await apiFetchWithFallback(`/material-subfamilies/${row.id}`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ nombre, familiaNombre: ctx.familia || null })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo renombrar subfamilia técnica', 'error');
+            }
+
+            const mats = await apiFetchJson('/materials');
+            setMaterials(Array.isArray(mats) ? mats : []);
+            await refreshMaterialTaxonomyCatalogs();
+            updateTaxonomySelection(source, { subfamiliaTecnica: nombre });
+            addLog(`Subfamilia técnica actualizada: ${current} -> ${nombre}`, 'success');
+        } catch (err: any) {
+            addLog(`Error al renombrar subfamilia técnica: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleDeleteMaterialSubfamily = async (source: 'new' | 'edit') => {
+        const current = taxonomySelectionContext(source).subfamilia;
+        if (!current) return addLog('Selecciona una subfamilia para eliminar.', 'info');
+        if (!confirm(`¿Eliminar SUBFAMILIA técnica "${current}"?`)) return;
+
+        try {
+            const rows = await apiFetchJson('/material-subfamilies');
+            const row = (Array.isArray(rows) ? rows : []).find((item: any) => normalizeCatalogLabel(item?.nombre) === current);
+            if (!row?.id) return addLog('No se encontró la subfamilia en catálogo maestro.', 'error');
+
+            const res = await apiFetchWithFallback(`/material-subfamilies/${row.id}`, { method: 'DELETE' });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo eliminar subfamilia técnica', 'error');
+            }
+
+            await refreshMaterialTaxonomyCatalogs();
+            updateTaxonomySelection(source, { subfamiliaTecnica: '' });
+            addLog(`Subfamilia técnica eliminada: ${current}`, 'success');
+        } catch (err: any) {
+            addLog(`Error al eliminar subfamilia técnica: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleCreateMaterialRole = async (source: 'new' | 'edit') => {
+        const raw = prompt('Nuevo ROL EN SISTEMA:');
+        if (raw === null) return;
+        const codigo = normalizeRolRecetaUi(raw);
+        if (!codigo) return addLog('El rol no puede estar vacío.', 'error');
+
+        try {
+            const res = await apiFetchWithFallback('/material-roles', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ codigo })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo crear rol receta', 'error');
+            }
+
+            await refreshMaterialTaxonomyCatalogs();
+            updateTaxonomySelection(source, { rolRecetaSugerido: codigo });
+            addLog(`Rol receta registrado: ${codigo}`, 'success');
+        } catch (err: any) {
+            addLog(`Error al crear rol receta: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleRenameMaterialRole = async (source: 'new' | 'edit') => {
+        const current = taxonomySelectionContext(source).rol;
+        if (!current) return addLog('Selecciona un rol para renombrar.', 'info');
+        const raw = prompt('Nuevo nombre para ROL EN SISTEMA:', current);
+        if (raw === null) return;
+        const codigo = normalizeRolRecetaUi(raw);
+        if (!codigo) return addLog('El nuevo rol no puede estar vacío.', 'error');
+
+        try {
+            const rows = await apiFetchJson('/material-roles');
+            const row = (Array.isArray(rows) ? rows : []).find((item: any) => normalizeRolRecetaUi(item?.codigo || item?.nombre) === current);
+            if (!row?.id) return addLog('No se encontró el rol en catálogo maestro.', 'error');
+
+            const res = await apiFetchWithFallback(`/material-roles/${row.id}`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ codigo })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo renombrar rol receta', 'error');
+            }
+
+            const mats = await apiFetchJson('/materials');
+            setMaterials(Array.isArray(mats) ? mats : []);
+            await refreshMaterialTaxonomyCatalogs();
+            updateTaxonomySelection(source, { rolRecetaSugerido: codigo });
+            addLog(`Rol receta actualizado: ${current} -> ${codigo}`, 'success');
+        } catch (err: any) {
+            addLog(`Error al renombrar rol receta: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleDeleteMaterialRole = async (source: 'new' | 'edit') => {
+        const current = taxonomySelectionContext(source).rol;
+        if (!current) return addLog('Selecciona un rol para eliminar.', 'info');
+        if (!confirm(`¿Eliminar ROL EN SISTEMA "${current}"?`)) return;
+
+        try {
+            const rows = await apiFetchJson('/material-roles');
+            const row = (Array.isArray(rows) ? rows : []).find((item: any) => normalizeRolRecetaUi(item?.codigo || item?.nombre) === current);
+            if (!row?.id) return addLog('No se encontró el rol en catálogo maestro.', 'error');
+
+            const res = await apiFetchWithFallback(`/material-roles/${row.id}`, { method: 'DELETE' });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo eliminar rol receta', 'error');
+            }
+
+            await refreshMaterialTaxonomyCatalogs();
+            updateTaxonomySelection(source, { rolRecetaSugerido: '' });
+            addLog(`Rol receta eliminado: ${current}`, 'success');
+        } catch (err: any) {
+            addLog(`Error al eliminar rol receta: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const normalizeUnidadMedidaUi = (value: any) => {
+        const raw = String(value || '').trim().toUpperCase();
+        const map: Record<string, string> = {
+            KG: 'KG', KILO: 'KG', KILOGRAMO: 'KG', KILOGRAMA: 'KG',
+            LT: 'LT', L: 'LT', LITRO: 'LT', LITROS: 'LT',
+            UND: 'UND', UNIDAD: 'UND', UNIDADES: 'UND',
+        };
+        return map[raw] || 'KG';
+    };
+
+    const normalizeRolRecetaUi = (value: any) => {
+        const raw = String(value || '').trim().toUpperCase();
+        const map: Record<string, string> = {
+            BASE: 'BASE',
+            DEP: 'DEPENDIENTE',
+            DEPENDIENTE: 'DEPENDIENTE',
+            MOD: 'MODIFICADOR',
+            MODIFICADOR: 'MODIFICADOR',
+            ACTIVADOR: 'ACTIVADOR',
+            CONSUMIBLE: 'CONSUMIBLE',
+            HERRAMIENTA: 'HERRAMIENTA',
+        };
+        return map[raw] || raw;
+    };
+
+    const normalizePrioridadProveedorUi = (value: any) => {
+        if (value === '' || value === null || value === undefined) return '';
+        const num = Math.floor(Number(value));
+        if (!Number.isFinite(num)) return '';
+        return String(Math.max(1, Math.min(999, num)));
+    };
+
+    const normalizeMaterialPayload = (payload: any) => ({
+        ...payload,
+        marca: normalizeCatalogLabel(payload?.marca),
+        unidadComercial: normalizeCatalogLabel(payload?.unidadComercial),
+        rolRecetaSugerido: normalizeRolRecetaUi(payload?.rolRecetaSugerido),
+        unidadMedida: normalizeUnidadMedidaUi(payload?.unidadMedida),
+        prioridadProveedor: normalizePrioridadProveedorUi(payload?.prioridadProveedor),
+        tiposDependenciaPermitidos: serializeAllowedDependencyTypes(payload?.tiposDependenciaPermitidos),
+    });
+
+    const openMaterialDetail = (material: any) => {
+        setEditingMaterial(material);
+    };
+
     const normalizedNewMaterialName = useMemo(
         () => normalizeMaterialName(newMaterial.nombre),
         [newMaterial.nombre]
@@ -3230,10 +4012,11 @@ function App() {
         }
 
         try {
-            const res = await fetch(`${API_URL}/materials`, {
+            const payload = normalizeMaterialPayload(newMaterial);
+            const res = await apiFetchWithFallback('/materials', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(newMaterial)
+                body: JSON.stringify(payload)
             });
 
             if (res.ok) {
@@ -3242,6 +4025,7 @@ function App() {
                 setNewMaterial({
                     nombre: '', marca: '', categoria: '', unidadComercial: '',
                     familiaTecnica: '', subfamiliaTecnica: '', rolRecetaSugerido: '', tiposDependenciaPermitidos: '', dependeDeMaterialBaseId: '',
+                    materialTecnicoId: '', prioridadProveedor: '99', precioReferencial: '0',
                     contenidoNeto: '0', unidadMedida: 'KG', pesoBruto: '0',
                     tipoRendimiento: 'M2_UNIDAD',
                     rendimientoTeorico: '0', desperdicioSugerido: '0.05'
@@ -3393,9 +4177,16 @@ function App() {
     }, [equipment]);
 
     useEffect(() => {
-        if (!materialStructureGroups.length) return;
-        setExpandedMaterialFamilies(new Set(materialStructureGroups.map((group: any) => String(group.family))));
-    }, [materialStructureGroups]);
+        setExpandedMaterialFamilies((prev) => {
+            if (!materialStructureGroupsSafe.length) return new Set();
+            const valid = new Set(
+                Array.from(prev).filter((family) =>
+                    materialStructureGroupsSafe.some((group: any) => String(group.family) === String(family))
+                )
+            );
+            return valid;
+        });
+    }, [materialStructureGroupsSafe]);
 
     const handleCreateActivity = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -3479,10 +4270,25 @@ function App() {
 
     const runExpertValidation = async () => {
         addLog('Ejecutando validacion tecnica...', 'info');
+        let validationMaterialTecnicoIds: string[] = [];
+        try {
+            const parsed = JSON.parse(expertCommercialInput);
+            if (Array.isArray(parsed)) {
+                validationMaterialTecnicoIds = parsed
+                    .map((item: any) => String(item?.materialTecnicoId || '').trim())
+                    .filter((id: string) => !!id);
+            }
+        } catch {
+            // Si el JSON comercial no es valido, igual se ejecuta validacion base.
+        }
+
         const res = await expertFetch('/expert/technical-validation', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(expertValidationInput),
+            body: JSON.stringify({
+                ...expertValidationInput,
+                materialTecnicoIds: validationMaterialTecnicoIds,
+            }),
         });
         const data = await res.json();
         if (!res.ok) {
@@ -4046,7 +4852,60 @@ function App() {
                                     </div>
                                     <button onClick={runExpertValidation} className="btn-dalca bg-dalca-red text-[10px]">Validar Condición</button>
                                     {expertValidationResult && (
-                                        <pre className="text-[10px] bg-black/40 border border-white/10 p-3 overflow-auto max-h-48">{JSON.stringify(expertValidationResult, null, 2)}</pre>
+                                        <div className="space-y-3">
+                                            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-[10px]">
+                                                <div className="bg-black/40 border border-white/10 p-2">
+                                                    <p className="text-zinc-500 uppercase font-black text-[9px]">Allow APU</p>
+                                                    <p className="font-black">{expertValidationResult?.allowApu ? 'SI' : 'NO'}</p>
+                                                </div>
+                                                <div className="bg-black/40 border border-white/10 p-2">
+                                                    <p className="text-zinc-500 uppercase font-black text-[9px]">Errores</p>
+                                                    <p className="font-black text-red-400">{expertValidationResult?.summary?.errors ?? 0}</p>
+                                                </div>
+                                                <div className="bg-black/40 border border-white/10 p-2">
+                                                    <p className="text-zinc-500 uppercase font-black text-[9px]">Warnings</p>
+                                                    <p className="font-black text-amber-300">{expertValidationResult?.summary?.warnings ?? 0}</p>
+                                                </div>
+                                                <div className="bg-black/40 border border-white/10 p-2">
+                                                    <p className="text-zinc-500 uppercase font-black text-[9px]">Nodos Grafo</p>
+                                                    <p className="font-black">{expertValidationResult?.dependencyGraph?.nodes?.length ?? 0}</p>
+                                                </div>
+                                            </div>
+
+                                            <div className="bg-black/30 border border-white/10 p-3 text-[10px] space-y-2">
+                                                <p className="font-black uppercase text-zinc-300">Preview Grafo de Dependencias</p>
+                                                <p className="text-zinc-400">
+                                                    Ciclo detectado: {expertValidationResult?.dependencyGraph?.hasCycle ? 'SI' : 'NO'}
+                                                </p>
+                                                <div className="max-h-24 overflow-auto space-y-1">
+                                                    {(expertValidationResult?.dependencyGraph?.edges || []).slice(0, 8).map((edge: any, idx: number) => (
+                                                        <p key={`${edge?.from}-${edge?.to}-${idx}`} className="font-mono text-[10px] text-zinc-300">
+                                                            {edge?.from} {'->'} {edge?.to} [{edge?.fuenteCalculo || 'N/A'}]
+                                                        </p>
+                                                    ))}
+                                                </div>
+                                            </div>
+
+                                            <div className="bg-black/30 border border-white/10 p-3 text-[10px] space-y-2">
+                                                <p className="font-black uppercase text-zinc-300">Compatibilidad Detectada</p>
+                                                <p className="text-red-400">Errores: {expertValidationResult?.compatibilityErrors?.length ?? 0}</p>
+                                                <p className="text-amber-300">Warnings: {expertValidationResult?.compatibilityWarnings?.length ?? 0}</p>
+                                                <div className="max-h-24 overflow-auto space-y-1">
+                                                    {(expertValidationResult?.compatibilityErrors || []).slice(0, 6).map((item: any, idx: number) => (
+                                                        <p key={`ce-${idx}`} className="text-red-300">
+                                                            {item?.materialTecnicoAId} x {item?.materialTecnicoBId}: {item?.mensaje || item?.tipo}
+                                                        </p>
+                                                    ))}
+                                                    {(expertValidationResult?.compatibilityWarnings || []).slice(0, 6).map((item: any, idx: number) => (
+                                                        <p key={`cw-${idx}`} className="text-amber-200">
+                                                            {item?.materialTecnicoAId} x {item?.materialTecnicoBId}: {item?.mensaje || item?.tipo}
+                                                        </p>
+                                                    ))}
+                                                </div>
+                                            </div>
+
+                                            <pre className="text-[10px] bg-black/40 border border-white/10 p-3 overflow-auto max-h-40">{JSON.stringify(expertValidationResult, null, 2)}</pre>
+                                        </div>
                                     )}
                                 </div>
 
@@ -4102,11 +4961,9 @@ function App() {
 
                             {/* Agrupar materiales por nueva estructura: familia -> subfamilia */}
                             <div className="space-y-6">
-                                {materialStructureGroups
+                                {materialStructureGroupsSafe
                                     .map((group: any) => {
-                                        const isExpanded =
-                                            expandedMaterialFamilies.size === 0 ||
-                                            expandedMaterialFamilies.has(group.family);
+                                        const isExpanded = expandedMaterialFamilies.has(group.family);
 
                                         return (
                                             <div key={group.family} className="bg-dalca-gray-dark/30 border border-white/5 rounded-sm">
@@ -4280,7 +5137,7 @@ function App() {
                                                                                 + Proveedor
                                                                             </button>
                                                                             <button
-                                                                                onClick={() => setEditingMaterial(m)}
+                                                                                onClick={() => openMaterialDetail(m)}
                                                                                 className="p-1 text-zinc-500 hover:text-white hover:bg-white/5 rounded transition-all"
                                                                                 title="Editar material"
                                                                             >
@@ -6159,24 +7016,24 @@ function App() {
 
                             {selectedTemplate && (
                                 <div className="bg-emerald-500/5 border border-emerald-500/20 p-4 rounded-sm space-y-3">
-                                    <h4 className="text-[10px] font-black text-emerald-300 uppercase tracking-widest flex items-center gap-2">
+                                    <h4 className="text-[12px] font-black text-emerald-300 uppercase tracking-widest flex items-center gap-2">
                                         <Calculator size={14} /> Cálculo Automático de Insumos de la Planilla
                                     </h4>
 
-                                    <p className="text-[9px] text-zinc-400">
+                                    <p className="text-[11px] text-zinc-300">
                                         Total por producto = Cantidad resultante × Costo unitario del producto ($)
                                     </p>
 
-                                    <p className="text-[10px] text-zinc-300">
+                                    <p className="text-[12px] text-zinc-200">
                                         Resultado base actual: <span className="font-mono text-emerald-300">{economicSummaryReferencial.resultadoBase.toFixed(2)}</span>
                                     </p>
 
                                     {templateInsumoCostPreview.rows.length === 0 ? (
-                                        <p className="text-[9px] text-zinc-500 italic">No hay insumos dinámicos calculables para esta planilla con los valores actuales.</p>
+                                        <p className="text-[10px] text-zinc-500 italic">No hay insumos dinámicos calculables para esta planilla con los valores actuales.</p>
                                     ) : (
                                         <div className="space-y-2">
                                             {templateInsumoExcludedIds.length > 0 && (
-                                                <div className="flex items-center justify-between text-[9px] bg-amber-500/10 border border-amber-500/30 px-2 py-1 rounded-sm">
+                                                <div className="flex items-center justify-between text-[10px] bg-amber-500/10 border border-amber-500/30 px-2 py-1 rounded-sm">
                                                     <span className="text-amber-300 font-bold">
                                                         {templateInsumoExcludedIds.length} insumo(s) precargado(s) excluido(s)
                                                     </span>
@@ -6191,13 +7048,13 @@ function App() {
                                             )}
 
                                             {templateInsumoReferentialRows.length === 0 ? (
-                                                <p className="text-[9px] text-zinc-500 italic">Todos los insumos precargados fueron excluidos para esta actividad.</p>
+                                                <p className="text-[10px] text-zinc-500 italic">Todos los insumos precargados fueron excluidos para esta actividad.</p>
                                             ) : templateInsumoReferentialRows.map((row: TemplateInsumoPreviewRow) => {
                                                 const isExcluded = templateInsumoExcludedIds.includes(row.id);
 
                                                 return (
                                                 <div key={row.id} className={`bg-black/30 border p-3 space-y-2 transition-all min-w-0 ${isExcluded ? 'border-amber-500/30 opacity-50' : 'border-white/10'}`}>
-                                                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between text-[10px] min-w-0">
+                                                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between text-[11px] min-w-0">
                                                         <p className="font-bold text-white uppercase min-w-0 break-words">
                                                             {row.nombre}
                                                             <span className="text-zinc-300 font-normal ml-0 sm:ml-2 block sm:inline">
@@ -6214,13 +7071,13 @@ function App() {
                                                                         : [...prev, row.id]
                                                                 ));
                                                             }}
-                                                            className={`text-[9px] font-black uppercase hover:underline whitespace-nowrap ${isExcluded ? 'text-amber-300' : 'text-red-400'}`}
+                                                            className={`text-[10px] font-black uppercase hover:underline whitespace-nowrap ${isExcluded ? 'text-amber-300' : 'text-red-400'}`}
                                                         >
                                                             {isExcluded ? 'Restaurar' : 'Eliminar'}
                                                         </button>
                                                     </div>
 
-                                                    <div className="grid grid-cols-1 md:grid-cols-12 items-center gap-2 text-[10px]">
+                                                    <div className="grid grid-cols-1 md:grid-cols-12 items-center gap-2 text-[11px]">
                                                         <div className="md:col-span-5 flex items-center gap-1 min-w-0">
                                                             <span className="text-zinc-400">Cant:</span>
                                                             <input
@@ -6460,10 +7317,10 @@ function App() {
                             </div>
 
                             <div className="bg-dalca-red/5 border border-dalca-red/20 p-4 rounded-sm space-y-2">
-                                <h4 className="text-[10px] font-black text-dalca-red uppercase tracking-widest">Resumen Económico Estimado de la Actividad</h4>
-                                <div className="grid grid-cols-2 md:grid-cols-3 gap-2 text-[10px]">
+                                <h4 className="text-[12px] font-black text-dalca-red uppercase tracking-widest">Resumen Económico Estimado de la Actividad</h4>
+                                <div className="grid grid-cols-2 md:grid-cols-3 gap-2 text-[12px]">
                                     <div className="bg-black/30 border border-white/10 p-2">
-                                        <p className="text-zinc-500 uppercase">Productos (Planilla)</p>
+                                        <p className="text-zinc-300 uppercase font-bold">Productos (Planilla)</p>
                                         <input
                                             type="number"
                                             step="0.01"
@@ -6471,11 +7328,11 @@ function App() {
                                             value={editableSummary.totalProductosPlanilla}
                                             onChange={(e) => setEditableSummary((prev) => ({ ...prev, totalProductosPlanilla: e.target.value }))}
                                             placeholder={roundMoney(economicSummaryPreview.totalProductosPlanilla).toFixed(2)}
-                                            className="w-full mt-1 bg-dalca-black border border-white/20 p-1 text-emerald-300 font-black outline-none"
+                                            className="w-full mt-1 bg-dalca-black border border-white/20 p-2 text-emerald-200 font-black outline-none"
                                         />
                                     </div>
                                     <div className="bg-black/30 border border-white/10 p-2">
-                                        <p className="text-zinc-500 uppercase">Productos (Manual)</p>
+                                        <p className="text-zinc-300 uppercase font-bold">Productos (Manual)</p>
                                         <input
                                             type="number"
                                             step="0.01"
@@ -6483,11 +7340,11 @@ function App() {
                                             value={editableSummary.totalProductosManual}
                                             onChange={(e) => setEditableSummary((prev) => ({ ...prev, totalProductosManual: e.target.value }))}
                                             placeholder={roundMoney(economicSummaryPreview.totalProductosManual).toFixed(2)}
-                                            className="w-full mt-1 bg-dalca-black border border-white/20 p-1 text-white font-black outline-none"
+                                            className="w-full mt-1 bg-dalca-black border border-white/20 p-2 text-white font-black outline-none"
                                         />
                                     </div>
                                     <div className="bg-black/30 border border-white/10 p-2">
-                                        <p className="text-zinc-500 uppercase">Herramientas</p>
+                                        <p className="text-zinc-300 uppercase font-bold">Herramientas</p>
                                         <input
                                             type="number"
                                             step="0.01"
@@ -6495,11 +7352,11 @@ function App() {
                                             value={editableSummary.totalHerramientas}
                                             onChange={(e) => setEditableSummary((prev) => ({ ...prev, totalHerramientas: e.target.value }))}
                                             placeholder={roundMoney(economicSummaryPreview.totalHerramientas).toFixed(2)}
-                                            className="w-full mt-1 bg-dalca-black border border-white/20 p-1 text-white font-black outline-none"
+                                            className="w-full mt-1 bg-dalca-black border border-white/20 p-2 text-white font-black outline-none"
                                         />
                                     </div>
                                     <div className="bg-black/30 border border-white/10 p-2">
-                                        <p className="text-zinc-500 uppercase">Mano de Obra</p>
+                                        <p className="text-zinc-300 uppercase font-bold">Mano de Obra</p>
                                         <input
                                             type="number"
                                             step="0.01"
@@ -6507,11 +7364,11 @@ function App() {
                                             value={editableSummary.totalManoObra}
                                             onChange={(e) => setEditableSummary((prev) => ({ ...prev, totalManoObra: e.target.value }))}
                                             placeholder={roundMoney(economicSummaryPreview.totalManoObra).toFixed(2)}
-                                            className="w-full mt-1 bg-dalca-black border border-white/20 p-1 text-white font-black outline-none"
+                                            className="w-full mt-1 bg-dalca-black border border-white/20 p-2 text-white font-black outline-none"
                                         />
                                     </div>
                                     <div className="bg-black/30 border border-dalca-red/40 p-2 col-span-2 md:col-span-1">
-                                        <p className="text-zinc-400 uppercase">Total actividad</p>
+                                        <p className="text-zinc-200 uppercase font-bold">Total actividad</p>
                                         <input
                                             type="number"
                                             step="0.01"
@@ -6519,11 +7376,11 @@ function App() {
                                             value={editableSummary.totalActividad}
                                             onChange={(e) => setEditableSummary((prev) => ({ ...prev, totalActividad: e.target.value }))}
                                             placeholder={roundMoney(economicSummaryReferencial.autoTotalActividad).toFixed(2)}
-                                            className="w-full mt-1 bg-dalca-black border border-dalca-red/30 p-1 text-dalca-red font-black outline-none"
+                                            className="w-full mt-1 bg-dalca-black border border-dalca-red/30 p-2 text-dalca-red font-black outline-none"
                                         />
                                     </div>
                                 </div>
-                                <p className="text-[9px] text-zinc-500 italic">Este total es una estimación operativa para estructurar costos de obra antes del cierre de revisión.</p>
+                                <p className="text-[11px] text-zinc-300 italic">Este total es una estimación operativa para estructurar costos de obra antes del cierre de revisión.</p>
                             </div>
 
                             <button type="submit" className="btn-dalca w-full bg-dalca-red py-4 font-black uppercase tracking-widest">{isEditingTask ? 'Guardar Cambios de Actividad' : 'Asignar Actividad Paramétrica'}</button>
@@ -6534,156 +7391,238 @@ function App() {
 
             {
                 editingMaterial && (
-                    <Modal title="Actualizar Insumos" onClose={() => setEditingMaterial(null)}>
-                        <form onSubmit={handleUpdateMaterial} className="space-y-6">
-                            <Input label="Producto" value={editingMaterial.nombre} onChange={v => setEditingMaterial({ ...editingMaterial, nombre: v })} />
-                            <Input label="Descripción" value={editingMaterial.descripcion || ''} onChange={v => setEditingMaterial({ ...editingMaterial, descripcion: v })} required={false} />
-                            <div className="grid grid-cols-2 gap-4">
-                                <Input label="Marca / Fabr." value={editingMaterial.marca || ''} onChange={v => setEditingMaterial({ ...editingMaterial, marca: v })} />
-                                <Input label="Presentación" value={editingMaterial.unidadComercial || ''} onChange={v => setEditingMaterial({ ...editingMaterial, unidadComercial: v })} />
-                            </div>
-                            <div>
-                                <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Tipo de cálculo de rendimiento</label>
-                                <select
-                                    className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none"
-                                    value={editingMaterial.tipoRendimiento || 'M2_UNIDAD'}
-                                    onChange={e => setEditingMaterial({ ...editingMaterial, tipoRendimiento: e.target.value })}
+                    <div
+                        className="fixed z-40"
+                        style={{
+                            left: showSidebar ? 288 : 0,
+                            right: showEventLog ? 320 : 0,
+                            top: 80,
+                            bottom: 0,
+                        }}
+                    >
+                        <div className="h-full w-full flex justify-end pointer-events-none">
+                            <div className="dalca-card h-full w-full max-w-3xl p-4 sm:p-6 lg:p-8 border-l border-dalca-red relative animate-in slide-in-from-right-8 duration-200 bg-dalca-black overflow-x-hidden overflow-y-auto pointer-events-auto">
+                                <button
+                                    onClick={() => setEditingMaterial(null)}
+                                    className="absolute top-3 right-3 sm:top-5 sm:right-5 text-zinc-500 hover:text-white"
                                 >
-                                    <option value="M2_UNIDAD">m² por unidad</option>
-                                    <option value="ML_UNIDAD">metros lineales por unidad</option>
-                                    <option value="M3_UNIDAD">m³ por unidad</option>
-                                    <option value="DOSIS_CEMENTO_PCT">% del peso del cemento</option>
-                                    <option value="MANUAL">manual</option>
-                                </select>
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Categoría</label>
-                                    <select
-                                        className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none"
-                                        value={editingMaterial.categoria || ''}
-                                        onChange={e => setEditingMaterial({ ...editingMaterial, categoria: e.target.value })}
-                                    >
-                                        <option value="">Seleccionar...</option>
-                                        {materialCategoryOptions.map((cat) => (
-                                            <option key={cat} value={cat}>{cat}</option>
-                                        ))}
-                                        {editingMaterial.categoria && !materialCategoryOptions.includes(String(editingMaterial.categoria).toUpperCase()) && (
-                                            <option value={editingMaterial.categoria}>{String(editingMaterial.categoria).toUpperCase()}</option>
-                                        )}
+                                    <X size={24} className="sm:hidden" />
+                                    <X size={32} className="hidden sm:block" />
+                                </button>
+                                <h2 className="text-lg sm:text-xl lg:text-2xl font-black font-heading italic mb-6 sm:mb-8 lg:mb-10 leading-none pr-10">
+                                    Actualizar Insumos
+                                </h2>
+                                <div className="space-y-4">
+                        <form onSubmit={handleUpdateMaterial} className="space-y-4">
+                            <details open className="border border-white/10 bg-black/20">
+                                <summary className="px-4 py-3 cursor-pointer text-[11px] font-black uppercase tracking-widest text-dalca-red">Identidad del Insumo</summary>
+                                <div className="p-4 border-t border-white/10 space-y-4">
+                                    <Input label="Producto" value={editingMaterial.nombre} onChange={v => setEditingMaterial({ ...editingMaterial, nombre: v })} />
+                                    <Input label="Descripción" value={editingMaterial.descripcion || ''} onChange={v => setEditingMaterial({ ...editingMaterial, descripcion: v })} required={false} />
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <div>
+                                            <div className="flex justify-between items-center mb-2">
+                                                <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block">Marca / Fabr.</label>
+                                                <div className="flex items-center gap-3">
+                                                    <button type="button" onClick={handleCreateMaterialBrand} title="Nueva marca/fabricante" aria-label="Nueva marca/fabricante" className="text-dalca-red hover:text-red-300">
+                                                        <Plus size={14} />
+                                                    </button>
+                                                    <button type="button" onClick={() => handleRenameMaterialBrand(editingMaterial?.marca)} title="Renombrar marca/fabricante" aria-label="Renombrar marca/fabricante" className="text-zinc-300 hover:text-white">
+                                                        <Edit3 size={12} />
+                                                    </button>
+                                                    <button type="button" onClick={() => handleDeleteMaterialBrand(editingMaterial?.marca)} title="Eliminar marca/fabricante" aria-label="Eliminar marca/fabricante" className="text-red-400 hover:text-red-300">
+                                                        <Trash2 size={13} />
+                                                    </button>
+                                                </div>
+                                            </div>
+                                            <select className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none" value={editingMaterial.marca || ''} onChange={e => setEditingMaterial({ ...editingMaterial, marca: normalizeCatalogLabel(e.target.value) })}>
+                                                <option value="">Seleccionar...</option>
+                                                {materialBrandOptions.map((brand) => (<option key={brand} value={brand}>{brand}</option>))}
+                                                {editingMaterial.marca && !materialBrandOptions.includes(normalizeCatalogLabel(editingMaterial.marca)) && (<option value={normalizeCatalogLabel(editingMaterial.marca)}>{normalizeCatalogLabel(editingMaterial.marca)}</option>)}
+                                            </select>
+                                        </div>
+                                        <Input label="Presentación" value={editingMaterial.unidadComercial || ''} onChange={v => setEditingMaterial({ ...editingMaterial, unidadComercial: normalizeCatalogLabel(v) })} />
+                                    </div>
+                                </div>
+                            </details>
+
+                            <details className="border border-dalca-red/40 bg-dalca-red/5" open>
+                                <summary className="px-4 py-3 cursor-pointer text-[11px] font-black uppercase tracking-widest text-dalca-red">Clasificación Técnica</summary>
+                                <div className="p-4 border-t border-dalca-red/30 space-y-4">
+                                    <p className="text-[10px] text-zinc-400">Edición rápida de categoría, familia y subfamilia para mantener consistencia del catálogo.</p>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div>
+                                            <div className="flex justify-between items-center mb-2">
+                                                <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block">Categoría</label>
+                                                <div className="flex items-center gap-3">
+                                                    <button type="button" onClick={() => handleCreateMaterialCategory('edit')} title="Nueva categoría" aria-label="Nueva categoría" className="text-dalca-red hover:text-red-300"><Plus size={14} /></button>
+                                                    <button type="button" onClick={() => handleRenameMaterialCategory('edit')} title="Renombrar categoría" aria-label="Renombrar categoría" className="text-zinc-300 hover:text-white"><Edit3 size={12} /></button>
+                                                    <button type="button" onClick={() => handleDeleteMaterialCategory('edit')} title="Eliminar categoría" aria-label="Eliminar categoría" className="text-red-400 hover:text-red-300"><Trash2 size={13} /></button>
+                                                </div>
+                                            </div>
+                                            <select className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none" value={editingMaterial.categoria || ''} onChange={e => setEditingMaterial({ ...editingMaterial, categoria: e.target.value })}>
+                                                <option value="">Seleccionar...</option>
+                                                {materialCategoryOptions.map((cat) => (<option key={cat} value={cat}>{cat}</option>))}
+                                                {editingMaterial.categoria && !materialCategoryOptions.includes(String(editingMaterial.categoria).toUpperCase()) && (<option value={editingMaterial.categoria}>{String(editingMaterial.categoria).toUpperCase()}</option>)}
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <div className="flex justify-between items-center mb-2">
+                                                <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block">Familia técnica</label>
+                                                <div className="flex items-center gap-3">
+                                                    <button type="button" onClick={() => handleCreateMaterialFamily('edit')} title="Nueva familia" aria-label="Nueva familia" className="text-dalca-red hover:text-red-300"><Plus size={14} /></button>
+                                                    <button type="button" onClick={() => handleRenameMaterialFamily('edit')} title="Renombrar familia" aria-label="Renombrar familia" className="text-zinc-300 hover:text-white"><Edit3 size={12} /></button>
+                                                    <button type="button" onClick={() => handleDeleteMaterialFamily('edit')} title="Eliminar familia" aria-label="Eliminar familia" className="text-red-400 hover:text-red-300"><Trash2 size={13} /></button>
+                                                </div>
+                                            </div>
+                                            <select className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none" value={editingMaterial.familiaTecnica || ''} onChange={e => setEditingMaterial({ ...editingMaterial, familiaTecnica: e.target.value })}>
+                                                <option value="">Seleccionar...</option>
+                                                {materialFamilyOptions.map((family) => (<option key={family} value={family}>{family}</option>))}
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                        <div>
+                                            <div className="flex justify-between items-center mb-2">
+                                                <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block">Subfamilia técnica</label>
+                                                <div className="flex items-center gap-3">
+                                                    <button type="button" onClick={() => handleCreateMaterialSubfamily('edit')} title="Nueva subfamilia" aria-label="Nueva subfamilia" className="text-dalca-red hover:text-red-300"><Plus size={14} /></button>
+                                                    <button type="button" onClick={() => handleRenameMaterialSubfamily('edit')} title="Renombrar subfamilia" aria-label="Renombrar subfamilia" className="text-zinc-300 hover:text-white"><Edit3 size={12} /></button>
+                                                    <button type="button" onClick={() => handleDeleteMaterialSubfamily('edit')} title="Eliminar subfamilia" aria-label="Eliminar subfamilia" className="text-red-400 hover:text-red-300"><Trash2 size={13} /></button>
+                                                </div>
+                                            </div>
+                                            <select className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none" value={editingMaterial.subfamiliaTecnica || ''} onChange={e => setEditingMaterial({ ...editingMaterial, subfamiliaTecnica: e.target.value })}>
+                                                <option value="">Seleccionar...</option>
+                                                {materialSubfamilyOptions.map((subfamily) => (<option key={subfamily} value={subfamily}>{subfamily}</option>))}
+                                            </select>
+                                        </div>
+                                        <div>
+                                            <div className="flex justify-between items-center mb-2">
+                                                <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block">Rol en sistema</label>
+                                                <div className="flex items-center gap-3">
+                                                    <button type="button" onClick={() => handleCreateMaterialRole('edit')} title="Nuevo rol" aria-label="Nuevo rol" className="text-dalca-red hover:text-red-300"><Plus size={14} /></button>
+                                                    <button type="button" onClick={() => handleRenameMaterialRole('edit')} title="Renombrar rol" aria-label="Renombrar rol" className="text-zinc-300 hover:text-white"><Edit3 size={12} /></button>
+                                                    <button type="button" onClick={() => handleDeleteMaterialRole('edit')} title="Eliminar rol" aria-label="Eliminar rol" className="text-red-400 hover:text-red-300"><Trash2 size={13} /></button>
+                                                </div>
+                                            </div>
+                                            <select className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none" value={editingMaterial.rolRecetaSugerido || ''} onChange={(e) => {
+                                                const nextRole = normalizeRolRecetaUi(e.target.value);
+                                                const normalized = nextRole.toUpperCase();
+                                                setEditingMaterial((prev: any) => ({ ...prev, rolRecetaSugerido: nextRole, dependeDeMaterialBaseId: normalized === 'BASE' ? '' : (prev?.dependeDeMaterialBaseId || '') }));
+                                            }}>
+                                                <option value="">Seleccionar...</option>
+                                                {roleOptions.map((role) => (<option key={role} value={role}>{role}</option>))}
+                                            </select>
+                                        </div>
+                                    </div>
+                                </div>
+                            </details>
+
+                            <details className="border border-white/10 bg-black/20">
+                                <summary className="px-4 py-3 cursor-pointer text-[11px] font-black uppercase tracking-widest text-dalca-red">Comportamiento en Receta</summary>
+                                <div className="p-4 border-t border-white/10 space-y-4">
+                                    <div>
+                                        <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Tipo de cálculo de rendimiento</label>
+                                        <select className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none" value={editingMaterial.tipoRendimiento || 'M2_UNIDAD'} onChange={e => setEditingMaterial({ ...editingMaterial, tipoRendimiento: e.target.value })}>
+                                            <option value="M2_UNIDAD">m² por unidad</option>
+                                            <option value="ML_UNIDAD">metros lineales por unidad</option>
+                                            <option value="M3_UNIDAD">m³ por unidad</option>
+                                            <option value="DOSIS_CEMENTO_PCT">% del peso del cemento</option>
+                                            <option value="MANUAL">manual</option>
+                                        </select>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <Input label="Valor de rendimiento" type="number" value={editingMaterial.rendimientoTeorico || 0} onChange={v => setEditingMaterial({ ...editingMaterial, rendimientoTeorico: Number(v) })} />
+                                        <Input label="% Desperdicio" type="number" value={editingMaterial.desperdicioSugerido || 0} onChange={v => setEditingMaterial({ ...editingMaterial, desperdicioSugerido: Number(v) })} />
+                                    </div>
+                                    <div>
+                                        <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Tipos dependencia permitidos</label>
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2 bg-black/20 border border-white/10 p-3">
+                                            {dependenciaCalculoOptions.map((option) => {
+                                                const checked = parseAllowedDependencyTypes(editingMaterial?.tiposDependenciaPermitidos).includes(option.value);
+                                                return (
+                                                    <label key={option.value} className="flex items-center gap-2 text-xs text-zinc-200">
+                                                        <input
+                                                            type="checkbox"
+                                                            checked={checked}
+                                                            onChange={() => setEditingMaterial({
+                                                                ...editingMaterial,
+                                                                tiposDependenciaPermitidos: toggleAllowedDependencyType(editingMaterial?.tiposDependenciaPermitidos, option.value)
+                                                            })}
+                                                            className="accent-dalca-red"
+                                                        />
+                                                        <span>{option.label}</span>
+                                                    </label>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                    {String(editingMaterial.rolRecetaSugerido || '').trim().toUpperCase() !== 'BASE' && String(editingMaterial.rolRecetaSugerido || '').trim().length > 0 && (
+                                        <div>
+                                            <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Depende de (insumo base u otro)</label>
+                                            <select className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none" value={String((editingMaterial as any).dependeDeMaterialBaseId || '')} onChange={(e) => setEditingMaterial({ ...editingMaterial, dependeDeMaterialBaseId: e.target.value })}>
+                                                <option value="">Sin dependencia</option>
+                                                {materials.filter((m: any) => String(m.id) !== String(editingMaterial.id)).filter((m: any) => normalizeUpperLabel(m.rolRecetaSugerido || '') === 'BASE').sort((a: any, b: any) => String(a?.nombre || '').localeCompare(String(b?.nombre || ''))).map((m: any) => (<option key={m.id} value={m.id}>{`${m.rolRecetaSugerido ? `[${String(m.rolRecetaSugerido).toUpperCase()}] ` : ''}${m.familiaTecnica ? `[${String(m.familiaTecnica).toUpperCase()}] ` : ''}${m.nombre || 'Sin nombre'}`}</option>))}
+                                            </select>
+                                            <p className="text-[9px] text-zinc-500 mt-2">Define de que insumo base toma referencia operativa para calculo y receta.</p>
+                                        </div>
+                                    )}
+                                </div>
+                            </details>
+
+                            <details className="border border-white/10 bg-black/20">
+                                <summary className="px-4 py-3 cursor-pointer text-[11px] font-black uppercase tracking-widest text-dalca-red">Parámetros Físicos</summary>
+                                <div className="p-4 border-t border-white/10 space-y-4">
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <Input label="Volumen/Cont. Neto" type="number" value={editingMaterial.contenidoNeto || 0} onChange={v => setEditingMaterial({ ...editingMaterial, contenidoNeto: Number(v) })} />
+                                        <Input label="Peso Bruto (KG)" type="number" value={editingMaterial.pesoBruto || 0} onChange={v => setEditingMaterial({ ...editingMaterial, pesoBruto: Number(v) })} />
+                                    </div>
+                                    <div>
+                                        <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Unidad Medida</label>
+                                        <select className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none" value={normalizeUnidadMedidaUi(editingMaterial.unidadMedida)} onChange={e => setEditingMaterial({ ...editingMaterial, unidadMedida: normalizeUnidadMedidaUi(e.target.value) })}>
+                                            <option value="KG">KG</option>
+                                            <option value="LT">LT</option>
+                                            <option value="UND">UND</option>
+                                        </select>
+                                    </div>
+                                </div>
+                            </details>
+
+                            <details className="border border-white/10 bg-black/20">
+                                <summary className="px-4 py-3 cursor-pointer text-[11px] font-black uppercase tracking-widest text-dalca-red">Comercial y Selección</summary>
+                                <div className="p-4 border-t border-white/10 space-y-4">
+                                    <div className="grid grid-cols-2 gap-4">
+                                        <Input label="Prioridad prov." type="number" value={String(editingMaterial.prioridadProveedor ?? '')} onChange={v => setEditingMaterial({ ...editingMaterial, prioridadProveedor: normalizePrioridadProveedorUi(v) })} required={false} />
+                                        <Input label="Precio referencial (USD)" type="number" value={String(editingMaterial.precioReferencial ?? '')} onChange={v => setEditingMaterial({ ...editingMaterial, precioReferencial: v === '' ? null : Number(v) })} required={false} />
+                                    </div>
+                                </div>
+                            </details>
+
+                            <details className="border border-white/10 bg-black/20">
+                                <summary className="px-4 py-3 cursor-pointer text-[11px] font-black uppercase tracking-widest text-dalca-red">Referencia Maestra (Opcional)</summary>
+                                <div className="p-4 border-t border-white/10">
+                                    <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Ficha técnica maestra (opcional)</label>
+                                    <select className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none" value={String(editingMaterial.materialTecnicoId || '')} onChange={e => setEditingMaterial({ ...editingMaterial, materialTecnicoId: e.target.value })}>
+                                        <option value="">Sin referencia maestra</option>
+                                        {materialTechCatalog.map((mt: any) => (<option key={mt.id} value={mt.id}>{mt.nombre}</option>))}
                                     </select>
+                                    <p className="text-[9px] text-zinc-500 mt-2">Usar solo si este insumo debe vincularse a un estandar corporativo; no define la dependencia operativa de receta.</p>
                                 </div>
-                                <Input label="Volumen/Cont. Neto" type="number" value={editingMaterial.contenidoNeto || 0} onChange={v => setEditingMaterial({ ...editingMaterial, contenidoNeto: Number(v) })} />
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Familia técnica</label>
-                                    <select
-                                        className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none"
-                                        value={editingMaterial.familiaTecnica || ''}
-                                        onChange={e => setEditingMaterial({ ...editingMaterial, familiaTecnica: e.target.value })}
-                                    >
-                                        <option value="">Seleccionar...</option>
-                                        {materialFamilyOptions.map((family) => (
-                                            <option key={family} value={family}>{family}</option>
-                                        ))}
-                                        {editingMaterial.familiaTecnica && !materialFamilyOptions.includes(String(editingMaterial.familiaTecnica).toUpperCase()) && (
-                                            <option value={editingMaterial.familiaTecnica}>{String(editingMaterial.familiaTecnica).toUpperCase()}</option>
-                                        )}
-                                    </select>
-                                </div>
-                                <div>
-                                    <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Subfamilia técnica</label>
-                                    <select
-                                        className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none"
-                                        value={editingMaterial.subfamiliaTecnica || ''}
-                                        onChange={e => setEditingMaterial({ ...editingMaterial, subfamiliaTecnica: e.target.value })}
-                                    >
-                                        <option value="">Seleccionar...</option>
-                                        {materialSubfamilyOptions.map((subfamily) => (
-                                            <option key={subfamily} value={subfamily}>{subfamily}</option>
-                                        ))}
-                                        {editingMaterial.subfamiliaTecnica && !materialSubfamilyOptions.includes(String(editingMaterial.subfamiliaTecnica).toUpperCase()) && (
-                                            <option value={editingMaterial.subfamiliaTecnica}>{String(editingMaterial.subfamiliaTecnica).toUpperCase()}</option>
-                                        )}
-                                    </select>
-                                </div>
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <div>
-                                    <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Rol receta sugerido</label>
-                                    <input
-                                        list="rol-receta-options-edit"
-                                        className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none"
-                                        value={editingMaterial.rolRecetaSugerido || ''}
-                                        onChange={(e) => {
-                                            const nextRole = String(e.target.value || '').trim();
-                                            const normalized = nextRole.toUpperCase();
-                                            setEditingMaterial((prev: any) => ({
-                                                ...prev,
-                                                rolRecetaSugerido: nextRole,
-                                                dependeDeMaterialBaseId: normalized === 'BASE' ? '' : (prev?.dependeDeMaterialBaseId || ''),
-                                            }));
-                                        }}
-                                        placeholder="Ej. BASE, DEPENDIENTE, MODIFICADOR"
-                                    />
-                                    <datalist id="rol-receta-options-edit">
-                                        {roleOptions.map((role) => (
-                                            <option key={role} value={role} />
-                                        ))}
-                                    </datalist>
-                                </div>
-                                <Input label="Tipos dependencia permitidos (CSV)" value={editingMaterial.tiposDependenciaPermitidos || ''} onChange={v => setEditingMaterial({ ...editingMaterial, tiposDependenciaPermitidos: v })} required={false} />
+                            </details>
+
+                            <div className="bg-black/30 border border-white/10 p-3 text-[10px] space-y-1">
+                                <p className="font-black uppercase text-dalca-red">Resumen de impacto</p>
+                                <p className="text-zinc-300">Afecta cálculo técnico: {String(editingMaterial.tipoRendimiento || '').trim() ? 'SI' : 'NO'}</p>
+                                <p className="text-zinc-300">Afecta selección comercial: {(editingMaterial.prioridadProveedor || editingMaterial.precioReferencial) ? 'SI' : 'NO'}</p>
+                                <p className="text-zinc-300">Afecta dependencias: {String(editingMaterial.dependeDeMaterialBaseId || '').trim() ? 'SI' : 'NO'}</p>
                             </div>
 
-                            {String(editingMaterial.rolRecetaSugerido || '').trim().toUpperCase() !== 'BASE' && String(editingMaterial.rolRecetaSugerido || '').trim().length > 0 && (
-                                <div>
-                                    <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Depende de (insumo base u otro)</label>
-                                    <select
-                                        className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none"
-                                        value={String((editingMaterial as any).dependeDeMaterialBaseId || '')}
-                                        onChange={(e) => setEditingMaterial({ ...editingMaterial, dependeDeMaterialBaseId: e.target.value })}
-                                    >
-                                        <option value="">Sin dependencia</option>
-                                        {(() => {
-                                            const currentDepId = String((editingMaterial as any).dependeDeMaterialBaseId || '');
-                                            const currentDep = currentDepId ? materials.find((m: any) => String(m.id) === currentDepId) : null;
-                                            const currentDepIsBase = currentDep ? normalizeUpperLabel(currentDep.rolRecetaSugerido || '') === 'BASE' : false;
-                                            return (
-                                                <>
-                                                    {currentDepId && currentDep && !currentDepIsBase && (
-                                                        <option value={currentDepId}>
-                                                            {`${currentDep.rolRecetaSugerido ? `[${String(currentDep.rolRecetaSugerido).toUpperCase()}] ` : ''}${currentDep.familiaTecnica ? `[${String(currentDep.familiaTecnica).toUpperCase()}] ` : ''}${currentDep.nombre || 'Sin nombre'}`}
-                                                        </option>
-                                                    )}
-                                                    {materials
-                                                        .filter((m: any) => String(m.id) !== String(editingMaterial.id))
-                                                        .filter((m: any) => normalizeUpperLabel(m.rolRecetaSugerido || '') === 'BASE')
-                                                        .slice()
-                                                        .sort((a: any, b: any) => String(a?.nombre || '').localeCompare(String(b?.nombre || '')))
-                                                        .map((m: any) => (
-                                                            <option key={m.id} value={m.id}>
-                                                                {`${m.rolRecetaSugerido ? `[${String(m.rolRecetaSugerido).toUpperCase()}] ` : ''}${m.familiaTecnica ? `[${String(m.familiaTecnica).toUpperCase()}] ` : ''}${m.nombre || 'Sin nombre'}`}
-                                                            </option>
-                                                        ))}
-                                                </>
-                                            );
-                                        })()}
-                                    </select>
-                                    <p className="text-[9px] text-zinc-500 mt-2">Para rol BASE, este campo se desactiva automáticamente.</p>
-                                </div>
-                            )}
-                            <div className="grid grid-cols-2 gap-4">
-                                <Input label="Unidad Medida (KG/LT)" value={editingMaterial.unidadMedida || ''} onChange={v => setEditingMaterial({ ...editingMaterial, unidadMedida: v })} />
-                                <Input label="Peso Bruto (KG)" type="number" value={editingMaterial.pesoBruto || 0} onChange={v => setEditingMaterial({ ...editingMaterial, pesoBruto: Number(v) })} />
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <Input label="Valor de rendimiento" type="number" value={editingMaterial.rendimientoTeorico || 0} onChange={v => setEditingMaterial({ ...editingMaterial, rendimientoTeorico: Number(v) })} />
-                                <Input label="% Desperdicio" type="number" value={editingMaterial.desperdicioSugerido || 0} onChange={v => setEditingMaterial({ ...editingMaterial, desperdicioSugerido: Number(v) })} />
-                            </div>
                             <button type="submit" className="btn-dalca w-full bg-emerald-600 border-none">Guardar cambios</button>
                         </form>
-                    </Modal>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                 )
             }
 
@@ -6894,7 +7833,35 @@ function App() {
                         <form onSubmit={handleCreateMaterial} className="space-y-6">
                             <div className="grid grid-cols-2 gap-4">
                                 <Input label="Nombre del Producto" value={newMaterial.nombre} onChange={v => setNewMaterial({ ...newMaterial, nombre: v })} placeholder="Ej. Toxement 1A" />
-                                <Input label="Marca / Fabr." value={newMaterial.marca} onChange={v => setNewMaterial({ ...newMaterial, marca: v })} placeholder="Ej. Toxement" />
+                                <div>
+                                    <div className="flex justify-between items-center mb-2">
+                                        <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block">Marca / Fabr.</label>
+                                        <div className="flex items-center gap-3">
+                                            <button type="button" onClick={handleCreateMaterialBrand} title="Nueva marca/fabricante" aria-label="Nueva marca/fabricante" className="text-dalca-red hover:text-red-300">
+                                                <Plus size={14} />
+                                            </button>
+                                            <button type="button" onClick={() => handleRenameMaterialBrand(newMaterial.marca)} title="Renombrar marca/fabricante" aria-label="Renombrar marca/fabricante" className="text-zinc-300 hover:text-white">
+                                                <Edit3 size={12} />
+                                            </button>
+                                            <button type="button" onClick={() => handleDeleteMaterialBrand(newMaterial.marca)} title="Eliminar marca/fabricante" aria-label="Eliminar marca/fabricante" className="text-red-400 hover:text-red-300">
+                                                <Trash2 size={13} />
+                                            </button>
+                                        </div>
+                                    </div>
+                                    <select
+                                        className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none"
+                                        value={newMaterial.marca}
+                                        onChange={e => setNewMaterial({ ...newMaterial, marca: normalizeCatalogLabel(e.target.value) })}
+                                    >
+                                        <option value="">Seleccionar...</option>
+                                        {materialBrandOptions.map((brand) => (
+                                            <option key={brand} value={brand}>{brand}</option>
+                                        ))}
+                                        {newMaterial.marca && !materialBrandOptions.includes(normalizeCatalogLabel(newMaterial.marca)) && (
+                                            <option value={normalizeCatalogLabel(newMaterial.marca)}>{normalizeCatalogLabel(newMaterial.marca)}</option>
+                                        )}
+                                    </select>
+                                </div>
                             </div>
                             {normalizedNewMaterialName && duplicatedMaterialByName && (
                                 <div className="border border-red-500/40 bg-red-500/10 px-4 py-3">
@@ -6915,19 +7882,11 @@ function App() {
                                 <div>
                                     <div className="flex justify-between items-center mb-2">
                                         <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block">Categoría Técnica</label>
-                                        <button
-                                            type="button"
-                                            onClick={() => {
-                                                const cat = prompt("Ingrese nueva categoría:");
-                                                if (cat) {
-                                                    setCategories(prev => Array.from(new Set([...prev, cat.toUpperCase()])));
-                                                    setNewMaterial({ ...newMaterial, categoria: cat.toUpperCase() });
-                                                }
-                                            }}
-                                            className="text-dalca-red text-[9px] font-black uppercase hover:underline"
-                                        >
-                                            + Nueva
-                                        </button>
+                                        <div className="flex items-center gap-3">
+                                            <button type="button" onClick={() => handleCreateMaterialCategory('new')} title="Nueva categoría" aria-label="Nueva categoría" className="text-dalca-red hover:text-red-300"><Plus size={14} /></button>
+                                            <button type="button" onClick={() => handleRenameMaterialCategory('new')} title="Renombrar categoría" aria-label="Renombrar categoría" className="text-zinc-300 hover:text-white"><Edit3 size={12} /></button>
+                                            <button type="button" onClick={() => handleDeleteMaterialCategory('new')} title="Eliminar categoría" aria-label="Eliminar categoría" className="text-red-400 hover:text-red-300"><Trash2 size={13} /></button>
+                                        </div>
                                     </div>
                                     <select
                                         className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none"
@@ -6941,43 +7900,95 @@ function App() {
                                         ))}
                                     </select>
                                 </div>
-                                <Input label="Presentación (Ej. CUÑETE)" value={newMaterial.unidadComercial} onChange={v => setNewMaterial({ ...newMaterial, unidadComercial: v })} />
-                            </div>
-                            <div className="grid grid-cols-2 gap-4">
-                                <Input label="Familia técnica" value={newMaterial.familiaTecnica} onChange={v => setNewMaterial({ ...newMaterial, familiaTecnica: v })} placeholder="Ej. CEMENTANTE" required={false} />
-                                <Input label="Subfamilia técnica" value={newMaterial.subfamiliaTecnica} onChange={v => setNewMaterial({ ...newMaterial, subfamiliaTecnica: v })} placeholder="Ej. CEMENTO PORTLAND" required={false} />
+                                <Input label="Presentación (Ej. CUÑETE)" value={newMaterial.unidadComercial} onChange={v => setNewMaterial({ ...newMaterial, unidadComercial: normalizeCatalogLabel(v) })} />
                             </div>
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
-                                    <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Rol receta sugerido</label>
-                                    <input
-                                        list="rol-receta-options"
-                                        className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none"
-                                        value={newMaterial.rolRecetaSugerido}
-                                        onChange={(e) => {
-                                            const nextRole = String(e.target.value || '').trim();
-                                            const normalized = nextRole.toUpperCase();
-                                            setNewMaterial((prev: any) => ({
-                                                ...prev,
-                                                rolRecetaSugerido: nextRole,
-                                                dependeDeMaterialBaseId: normalized === 'BASE' ? '' : (prev?.dependeDeMaterialBaseId || ''),
-                                            }));
-                                        }}
-                                        placeholder="Ej. BASE, DEPENDIENTE, MODIFICADOR"
-                                    />
-                                    <datalist id="rol-receta-options">
-                                        {roleOptions.map((role) => (
-                                            <option key={role} value={role} />
-                                        ))}
-                                    </datalist>
+                                    <div className="flex justify-between items-center mb-2">
+                                        <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block">Familia técnica</label>
+                                        <div className="flex items-center gap-3">
+                                            <button type="button" onClick={() => handleCreateMaterialFamily('new')} title="Nueva familia" aria-label="Nueva familia" className="text-dalca-red hover:text-red-300"><Plus size={14} /></button>
+                                            <button type="button" onClick={() => handleRenameMaterialFamily('new')} title="Renombrar familia" aria-label="Renombrar familia" className="text-zinc-300 hover:text-white"><Edit3 size={12} /></button>
+                                            <button type="button" onClick={() => handleDeleteMaterialFamily('new')} title="Eliminar familia" aria-label="Eliminar familia" className="text-red-400 hover:text-red-300"><Trash2 size={13} /></button>
+                                        </div>
+                                    </div>
+                                    <select className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none" value={newMaterial.familiaTecnica} onChange={e => setNewMaterial({ ...newMaterial, familiaTecnica: e.target.value })}>
+                                        <option value="">Seleccionar...</option>
+                                        {materialFamilyOptions.map((family) => (<option key={family} value={family}>{family}</option>))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <div className="flex justify-between items-center mb-2">
+                                        <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block">Subfamilia técnica</label>
+                                        <div className="flex items-center gap-3">
+                                            <button type="button" onClick={() => handleCreateMaterialSubfamily('new')} title="Nueva subfamilia" aria-label="Nueva subfamilia" className="text-dalca-red hover:text-red-300"><Plus size={14} /></button>
+                                            <button type="button" onClick={() => handleRenameMaterialSubfamily('new')} title="Renombrar subfamilia" aria-label="Renombrar subfamilia" className="text-zinc-300 hover:text-white"><Edit3 size={12} /></button>
+                                            <button type="button" onClick={() => handleDeleteMaterialSubfamily('new')} title="Eliminar subfamilia" aria-label="Eliminar subfamilia" className="text-red-400 hover:text-red-300"><Trash2 size={13} /></button>
+                                        </div>
+                                    </div>
+                                    <select className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none" value={newMaterial.subfamiliaTecnica} onChange={e => setNewMaterial({ ...newMaterial, subfamiliaTecnica: e.target.value })}>
+                                        <option value="">Seleccionar...</option>
+                                        {materialSubfamilyOptions.map((subfamily) => (<option key={subfamily} value={subfamily}>{subfamily}</option>))}
+                                    </select>
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-3 gap-4">
+                                <div className="col-span-3 md:col-span-2">
+                                    <Input label="Prioridad prov." type="number" value={newMaterial.prioridadProveedor} onChange={v => setNewMaterial({ ...newMaterial, prioridadProveedor: normalizePrioridadProveedorUi(v) })} required={false} />
                                 </div>
                                 <Input
-                                    label="Tipos dependencia permitidos (CSV)"
-                                    value={newMaterial.tiposDependenciaPermitidos}
-                                    onChange={v => setNewMaterial({ ...newMaterial, tiposDependenciaPermitidos: v })}
-                                    placeholder="RELACION_INSUMO,RENDIMIENTO_AREA"
+                                    label="Precio referencial (USD)"
+                                    type="number"
+                                    value={newMaterial.precioReferencial}
+                                    onChange={v => setNewMaterial({ ...newMaterial, precioReferencial: v })}
                                     required={false}
                                 />
+                            </div>
+                            <div className="grid grid-cols-2 gap-4">
+                                <div>
+                                    <div className="flex justify-between items-center mb-2">
+                                        <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block">Rol en sistema</label>
+                                        <div className="flex items-center gap-3">
+                                            <button type="button" onClick={() => handleCreateMaterialRole('new')} title="Nuevo rol" aria-label="Nuevo rol" className="text-dalca-red hover:text-red-300"><Plus size={14} /></button>
+                                            <button type="button" onClick={() => handleRenameMaterialRole('new')} title="Renombrar rol" aria-label="Renombrar rol" className="text-zinc-300 hover:text-white"><Edit3 size={12} /></button>
+                                            <button type="button" onClick={() => handleDeleteMaterialRole('new')} title="Eliminar rol" aria-label="Eliminar rol" className="text-red-400 hover:text-red-300"><Trash2 size={13} /></button>
+                                        </div>
+                                    </div>
+                                    <select className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none" value={newMaterial.rolRecetaSugerido} onChange={(e) => {
+                                        const nextRole = normalizeRolRecetaUi(e.target.value);
+                                        const normalized = nextRole.toUpperCase();
+                                        setNewMaterial((prev: any) => ({
+                                            ...prev,
+                                            rolRecetaSugerido: nextRole,
+                                            dependeDeMaterialBaseId: normalized === 'BASE' ? '' : (prev?.dependeDeMaterialBaseId || ''),
+                                        }));
+                                    }}>
+                                        <option value="">Seleccionar...</option>
+                                        {roleOptions.map((role) => (<option key={role} value={role}>{role}</option>))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Tipos dependencia permitidos</label>
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 bg-black/20 border border-white/10 p-3">
+                                        {dependenciaCalculoOptions.map((option) => {
+                                            const checked = parseAllowedDependencyTypes(newMaterial.tiposDependenciaPermitidos).includes(option.value);
+                                            return (
+                                                <label key={option.value} className="flex items-center gap-2 text-xs text-zinc-200">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={checked}
+                                                        onChange={() => setNewMaterial({
+                                                            ...newMaterial,
+                                                            tiposDependenciaPermitidos: toggleAllowedDependencyType(newMaterial.tiposDependenciaPermitidos, option.value)
+                                                        })}
+                                                        className="accent-dalca-red"
+                                                    />
+                                                    <span>{option.label}</span>
+                                                </label>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
                             </div>
 
                             {String(newMaterial.rolRecetaSugerido || '').trim().toUpperCase() !== 'BASE' && String(newMaterial.rolRecetaSugerido || '').trim().length > 0 && (
@@ -6999,9 +8010,28 @@ function App() {
                                                 </option>
                                             ))}
                                     </select>
-                                    <p className="text-[9px] text-zinc-500 mt-2">Si el rol es BASE, este campo se desactiva automáticamente.</p>
+                                    <p className="text-[9px] text-zinc-500 mt-2">Relacion operativa: define de que insumo base depende en receta. Si el rol es BASE, se limpia automaticamente.</p>
                                 </div>
                             )}
+
+                            <details className="border border-white/10 bg-black/20">
+                                <summary className="px-4 py-3 cursor-pointer text-[11px] font-black uppercase tracking-widest text-dalca-red">Referencia Maestra (Opcional)</summary>
+                                <div className="p-4 border-t border-white/10">
+                                    <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Ficha técnica maestra (opcional)</label>
+                                    <select
+                                        className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none"
+                                        value={newMaterial.materialTecnicoId}
+                                        onChange={e => setNewMaterial({ ...newMaterial, materialTecnicoId: e.target.value })}
+                                    >
+                                        <option value="">Sin referencia maestra</option>
+                                        {materialTechCatalog.map((mt: any) => (
+                                            <option key={mt.id} value={mt.id}>{mt.nombre}</option>
+                                        ))}
+                                    </select>
+                                    <p className="text-[9px] text-zinc-500 mt-2">Usar solo para vincular este insumo a una ficha estandar corporativa; no reemplaza categoria/familia/subfamilia.</p>
+                                </div>
+                            </details>
+
                             <div className="border-t border-white/5 pt-6">
                                 <div className="flex justify-between items-center mb-4">
                                     <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500">Distribuidor (Opcional)</label>
@@ -7027,7 +8057,18 @@ function App() {
                             </div>
                             <div className="grid grid-cols-3 gap-4">
                                 <Input label="Cont. Neto" type="number" value={newMaterial.contenidoNeto} onChange={v => setNewMaterial({ ...newMaterial, contenidoNeto: v })} />
-                                <Input label="UM (KG/LT)" value={newMaterial.unidadMedida} onChange={v => setNewMaterial({ ...newMaterial, unidadMedida: v })} />
+                                <div>
+                                    <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">UM</label>
+                                    <select
+                                        className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none"
+                                        value={normalizeUnidadMedidaUi(newMaterial.unidadMedida)}
+                                        onChange={e => setNewMaterial({ ...newMaterial, unidadMedida: normalizeUnidadMedidaUi(e.target.value) })}
+                                    >
+                                        <option value="KG">KG</option>
+                                        <option value="LT">LT</option>
+                                        <option value="UND">UND</option>
+                                    </select>
+                                </div>
                                 <Input label="Peso Bruto (KG)" type="number" value={newMaterial.pesoBruto} onChange={v => setNewMaterial({ ...newMaterial, pesoBruto: v })} />
                             </div>
                             <div className="grid grid-cols-2 gap-4 bg-dalca-red/5 p-4">
@@ -7887,13 +8928,17 @@ function Modal({
     children,
     onClose,
     size = 'md',
-    contentClassName = ''
+    contentClassName = '',
+    layout = 'center',
+    showBackdrop = true,
 }: {
     title: string,
     children: any,
     onClose: () => void,
     size?: 'sm' | 'md' | 'lg' | 'xl' | '2xl',
-    contentClassName?: string
+    contentClassName?: string,
+    layout?: 'center' | 'right-panel',
+    showBackdrop?: boolean,
 }) {
     const sizeClassMap: Record<'sm' | 'md' | 'lg' | 'xl' | '2xl', string> = {
         sm: 'max-w-md',
@@ -7903,9 +8948,17 @@ function Modal({
         '2xl': 'max-w-6xl'
     };
 
+    const wrapperClass = layout === 'right-panel'
+        ? `fixed inset-0 z-50 flex items-stretch justify-end p-0 ${showBackdrop ? 'bg-black/70 backdrop-blur-[1px]' : 'bg-transparent pointer-events-none'}`
+        : `fixed inset-0 z-50 flex items-start justify-center p-2 sm:p-4 lg:p-6 overflow-y-auto ${showBackdrop ? 'bg-black/95 backdrop-blur-sm' : 'bg-transparent pointer-events-none'}`;
+
+    const bodyClass = layout === 'right-panel'
+        ? `dalca-card h-full w-full max-w-3xl p-4 sm:p-6 lg:p-8 border-l border-dalca-red relative animate-in slide-in-from-right-8 duration-200 bg-dalca-black overflow-x-hidden overflow-y-auto pointer-events-auto ${contentClassName}`
+        : `dalca-card w-full ${sizeClassMap[size]} p-4 sm:p-6 lg:p-12 border-dalca-red relative animate-in zoom-in-95 duration-200 bg-dalca-black my-auto overflow-x-hidden pointer-events-auto ${contentClassName}`;
+
     return (
-        <div className="fixed inset-0 bg-black/95 backdrop-blur-sm z-50 flex items-start justify-center p-2 sm:p-4 lg:p-6 overflow-y-auto">
-            <div className={`dalca-card w-full ${sizeClassMap[size]} p-4 sm:p-6 lg:p-12 border-dalca-red relative animate-in zoom-in-95 duration-200 bg-dalca-black my-auto overflow-x-hidden ${contentClassName}`}>
+        <div className={wrapperClass}>
+            <div className={bodyClass}>
                 <button onClick={onClose} className="absolute top-3 right-3 sm:top-5 sm:right-5 lg:top-8 lg:right-8 text-zinc-500 hover:text-white"><X size={24} className="sm:hidden" /><X size={32} className="hidden sm:block" /></button>
                 <h2 className="text-lg sm:text-xl lg:text-2xl font-black font-heading italic mb-6 sm:mb-8 lg:mb-10 leading-none pr-10">{title}</h2>
                 {children}
@@ -7928,6 +8981,32 @@ function Input({ label, value, onChange, placeholder = '', type = 'text', requir
                 onChange={e => onChange(e.target.value)}
                 placeholder={placeholder}
             />
+        </div>
+    );
+}
+
+function CollapsibleBlock({
+    title,
+    isOpen,
+    onToggle,
+    children,
+}: {
+    title: string,
+    isOpen: boolean,
+    onToggle: () => void,
+    children: any,
+}) {
+    return (
+        <div className="border border-white/10 bg-black/20">
+            <button
+                type="button"
+                onClick={onToggle}
+                className="w-full px-4 py-3 flex items-center justify-between hover:bg-white/5 transition-all"
+            >
+                <span className="text-[11px] font-black uppercase tracking-widest text-dalca-red">{title}</span>
+                <ChevronDown size={16} className={`text-dalca-red transition-transform ${isOpen ? 'rotate-180' : ''}`} />
+            </button>
+            {isOpen && <div className="p-4 border-t border-white/10">{children}</div>}
         </div>
     );
 }

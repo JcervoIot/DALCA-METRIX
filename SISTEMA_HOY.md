@@ -1,6 +1,20 @@
 # DALCA-METRIX — Cómo funciona el sistema hoy (lógica) + herramientas informáticas
 
-Fecha: 2026-03-05
+Fecha: 2026-03-09
+
+## Actualización operativa 2026-03-09 (IMP-002)
+
+- Caso estabilizado en Asignación de actividades para `[IMP-002] Impermeabilización Acrílica Reforzada`:
+   - La malla de refuerzo dejó de calcularse con sobreconsumo por fórmula de plantilla.
+   - La fórmula efectiva de malla en plantilla quedó en `ResultadoBase` para habilitar cálculo por rendimiento.
+- Precio unitario de malla alineado con valor esperado de operación:
+   - Fuente de costo activa: `Suministro.precioCompraUSD` (último por `fechaUpdate`).
+   - Valor ajustado y vigente: `100`.
+- Comportamiento esperado de cálculo (área de referencia `100 m2`):
+   - cantidad real aproximada `2.1875`
+   - compra discreta `3`.
+
+---
 
 ## 1) Qué es DALCA-METRIX (en 1 minuto)
 DALCA-METRIX es un sistema de **presupuestación (BIM 5D / APU)** para construcción que modela:

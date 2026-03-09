@@ -140,6 +140,7 @@ async function ensureExpertMvpCore() {
     ADD COLUMN IF NOT EXISTS "materialTecnicoId" TEXT,
     ADD COLUMN IF NOT EXISTS "prioridadProveedor" INT,
     ADD COLUMN IF NOT EXISTS "unidadPresentacionId" TEXT,
+    ADD COLUMN IF NOT EXISTS "precioReferencial" DOUBLE PRECISION,
     ADD COLUMN IF NOT EXISTS "activo" BOOLEAN NOT NULL DEFAULT TRUE,
     ADD COLUMN IF NOT EXISTS "marcadoParaBorrar" BOOLEAN NOT NULL DEFAULT FALSE,
     ADD COLUMN IF NOT EXISTS "fechaMarcadoBorrado" TIMESTAMPTZ,
@@ -873,6 +874,85 @@ async function ensureExpertMvpCore() {
   `);
 }
 
+async function ensureMaterialTechSprint1() {
+  await (prisma as any).$executeRawUnsafe(`
+    ALTER TABLE "MaterialTecnico"
+    ADD COLUMN IF NOT EXISTS "code" TEXT,
+    ADD COLUMN IF NOT EXISTS "nombreGenerico" TEXT,
+    ADD COLUMN IF NOT EXISTS "tipoInsumo" TEXT,
+    ADD COLUMN IF NOT EXISTS "baseQuimica" TEXT,
+    ADD COLUMN IF NOT EXISTS "densidad" DOUBLE PRECISION,
+    ADD COLUMN IF NOT EXISTS "esKit" BOOLEAN NOT NULL DEFAULT FALSE,
+    ADD COLUMN IF NOT EXISTS "activo" BOOLEAN NOT NULL DEFAULT TRUE;
+  `);
+
+  await (prisma as any).$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "MaterialTecnico_code_key"
+    ON "MaterialTecnico" ("code")
+    WHERE "code" IS NOT NULL;
+  `);
+
+  await (prisma as any).$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "MaterialDependencia" (
+      "id" TEXT PRIMARY KEY,
+      "materialTecnicoId" TEXT NOT NULL,
+      "materialTecnicoPadreId" TEXT NOT NULL,
+      "fuenteCalculo" TEXT NOT NULL,
+      "ratioMezcla" DOUBLE PRECISION,
+      "orden" INT NOT NULL DEFAULT 0,
+      "creadoEn" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT "MaterialDependencia_materialTecnicoId_fkey"
+        FOREIGN KEY ("materialTecnicoId") REFERENCES "MaterialTecnico"("id")
+        ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT "MaterialDependencia_materialTecnicoPadreId_fkey"
+        FOREIGN KEY ("materialTecnicoPadreId") REFERENCES "MaterialTecnico"("id")
+        ON DELETE RESTRICT ON UPDATE CASCADE,
+      CONSTRAINT "MaterialDependencia_unique"
+        UNIQUE ("materialTecnicoId", "materialTecnicoPadreId", "fuenteCalculo")
+    );
+  `);
+
+  await (prisma as any).$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "idx_material_dependencia_hijo"
+    ON "MaterialDependencia" ("materialTecnicoId");
+  `);
+
+  await (prisma as any).$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "idx_material_dependencia_padre"
+    ON "MaterialDependencia" ("materialTecnicoPadreId");
+  `);
+
+  await (prisma as any).$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "MaterialCompatibilidad" (
+      "id" TEXT PRIMARY KEY,
+      "materialTecnicoAId" TEXT NOT NULL,
+      "materialTecnicoBId" TEXT NOT NULL,
+      "tipo" TEXT NOT NULL,
+      "regla" TEXT,
+      "mensaje" TEXT,
+      "creadoEn" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT "MaterialCompatibilidad_materialTecnicoAId_fkey"
+        FOREIGN KEY ("materialTecnicoAId") REFERENCES "MaterialTecnico"("id")
+        ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT "MaterialCompatibilidad_materialTecnicoBId_fkey"
+        FOREIGN KEY ("materialTecnicoBId") REFERENCES "MaterialTecnico"("id")
+        ON DELETE CASCADE ON UPDATE CASCADE,
+      CONSTRAINT "MaterialCompatibilidad_unique"
+        UNIQUE ("materialTecnicoAId", "materialTecnicoBId")
+    );
+  `);
+
+  await (prisma as any).$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "idx_material_compat_a"
+    ON "MaterialCompatibilidad" ("materialTecnicoAId");
+  `);
+
+  await (prisma as any).$executeRawUnsafe(`
+    CREATE INDEX IF NOT EXISTS "idx_material_compat_b"
+    ON "MaterialCompatibilidad" ("materialTecnicoBId");
+  `);
+}
+
 async function ensureMaterialTaxonomyNormalization() {
   await (prisma as any).$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS "MaterialCategoria" (
@@ -1171,6 +1251,24 @@ async function ensureMaterialTaxonomyNormalization() {
   `);
 }
 
+async function ensureMaterialBrandCatalog() {
+  await (prisma as any).$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "MaterialMarca" (
+      "id" TEXT PRIMARY KEY,
+      "nombre" TEXT NOT NULL UNIQUE,
+      "creadoEn" TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+
+  await (prisma as any).$executeRawUnsafe(`
+    INSERT INTO "MaterialMarca" ("id", "nombre")
+    SELECT CONCAT('marca-', md5(UPPER(TRIM(m."marca")))), UPPER(TRIM(m."marca"))
+    FROM "Material" m
+    WHERE COALESCE(TRIM(m."marca"), '') <> ''
+    ON CONFLICT ("nombre") DO NOTHING;
+  `);
+}
+
 function normalizeLevel(value: any): string {
   return String(value || "").trim().toUpperCase();
 }
@@ -1457,6 +1555,9 @@ function resolveMaterialUnitPrice(material: any): number {
 
   const fallback = safeNumber(material?.precioCosto, 0);
   if (fallback > 0) return fallback;
+
+  const referencial = safeNumber(material?.precioReferencial, 0);
+  if (referencial > 0) return referencial;
 
   return inferHeuristicUnitPrice(material);
 }
@@ -2139,17 +2240,251 @@ function normalizeTipoRendimiento(value: any): string {
   return allowed.includes(normalized) ? normalized : "M2_UNIDAD";
 }
 
+function normalizeTipoInsumo(value: any): string {
+  const allowed = ["BASE", "DEPENDIENTE", "CONSUMIBLE", "HERRAMIENTA"];
+  const normalized = (value || "").toString().trim().toUpperCase();
+  return allowed.includes(normalized) ? normalized : "BASE";
+}
+
+function normalizeBaseQuimica(value: any): string {
+  const allowed = ["EPOXICA", "CEMENTICIA", "ACUOSA", "SOLVENTE", "OTRO"];
+  const normalized = (value || "").toString().trim().toUpperCase();
+  return allowed.includes(normalized) ? normalized : "OTRO";
+}
+
+function normalizeFuenteCalculo(value: any): string {
+  const allowed = ["GEOMETRIA_UDO", "INSUMO_PADRE", "CONSTANTE"];
+  const normalized = (value || "").toString().trim().toUpperCase();
+  return allowed.includes(normalized) ? normalized : "CONSTANTE";
+}
+
+function normalizeTipoCompatibilidad(value: any): string {
+  const allowed = ["COMPATIBLE", "INCOMPATIBLE", "CONDICIONAL"];
+  const normalized = (value || "").toString().trim().toUpperCase();
+  return allowed.includes(normalized) ? normalized : "COMPATIBLE";
+}
+
+function collectMaterialTecnicoIdsFromRequest(body: any): string[] {
+  const ids = new Set<string>();
+
+  const tryAdd = (value: any) => {
+    const id = String(value || "").trim();
+    if (id) ids.add(id);
+  };
+
+  if (Array.isArray(body?.materialTecnicoIds)) {
+    for (const item of body.materialTecnicoIds) tryAdd(item);
+  }
+
+  if (Array.isArray(body?.requirements)) {
+    for (const req of body.requirements) {
+      tryAdd(req?.materialTecnicoId);
+    }
+  }
+
+  if (Array.isArray(body?.materiales)) {
+    for (const req of body.materiales) {
+      tryAdd(req?.materialTecnicoId);
+    }
+  }
+
+  return Array.from(ids);
+}
+
+async function getMaterialDependencyGraph(materialTecnicoIds: string[] = []) {
+  const filteredIds = Array.from(
+    new Set(materialTecnicoIds.map((x) => String(x || "").trim()).filter((x) => !!x))
+  );
+
+  const whereClause = filteredIds.length
+    ? `WHERE d."materialTecnicoId" = ANY($1::text[]) OR d."materialTecnicoPadreId" = ANY($1::text[])`
+    : ``;
+
+  const edgeRows: any[] = filteredIds.length
+    ? await (prisma as any).$queryRawUnsafe(
+        `SELECT d."materialTecnicoId", d."materialTecnicoPadreId", d."fuenteCalculo", d."ratioMezcla", d."orden"
+         FROM "MaterialDependencia" d
+         ${whereClause}`,
+        filteredIds
+      )
+    : await (prisma as any).$queryRawUnsafe(
+        `SELECT d."materialTecnicoId", d."materialTecnicoPadreId", d."fuenteCalculo", d."ratioMezcla", d."orden"
+         FROM "MaterialDependencia" d`
+      );
+
+  const nodeIds = new Set<string>();
+  for (const row of edgeRows) {
+    nodeIds.add(String(row.materialTecnicoId));
+    nodeIds.add(String(row.materialTecnicoPadreId));
+  }
+  for (const id of filteredIds) nodeIds.add(id);
+
+  const nodes = Array.from(nodeIds).map((id) => ({ id }));
+  const edges = edgeRows.map((row: any) => ({
+    from: String(row.materialTecnicoId),
+    to: String(row.materialTecnicoPadreId),
+    fuenteCalculo: String(row.fuenteCalculo || "CONSTANTE"),
+    ratioMezcla:
+      row.ratioMezcla === undefined || row.ratioMezcla === null ? null : Number(row.ratioMezcla),
+    orden: Number(row.orden || 0),
+  }));
+
+  const adjacency = new Map<string, string[]>();
+  for (const node of nodes) adjacency.set(node.id, []);
+  for (const edge of edges) {
+    const arr = adjacency.get(edge.from) || [];
+    arr.push(edge.to);
+    adjacency.set(edge.from, arr);
+  }
+
+  const visited = new Set<string>();
+  const inStack = new Set<string>();
+  const cyclePath: string[] = [];
+
+  const dfs = (node: string, trail: string[]): boolean => {
+    if (inStack.has(node)) {
+      const idx = trail.indexOf(node);
+      const path = idx >= 0 ? [...trail.slice(idx), node] : [node];
+      cyclePath.splice(0, cyclePath.length, ...path);
+      return true;
+    }
+    if (visited.has(node)) return false;
+
+    visited.add(node);
+    inStack.add(node);
+    const next = adjacency.get(node) || [];
+    for (const n of next) {
+      if (dfs(n, [...trail, n])) return true;
+    }
+    inStack.delete(node);
+    return false;
+  };
+
+  let hasCycle = false;
+  for (const node of nodes) {
+    if (dfs(node.id, [node.id])) {
+      hasCycle = true;
+      break;
+    }
+  }
+
+  return {
+    nodes,
+    edges,
+    hasCycle,
+    cyclePath,
+  };
+}
+
+async function evaluateMaterialCompatibility(materialTecnicoIds: string[]) {
+  const ids = Array.from(new Set(materialTecnicoIds.map((x) => String(x || "").trim()).filter((x) => !!x)));
+  if (ids.length < 2) {
+    return { compatibilityErrors: [] as any[], compatibilityWarnings: [] as any[] };
+  }
+
+  const rows: any[] = await (prisma as any).$queryRawUnsafe(
+    `SELECT c."materialTecnicoAId", c."materialTecnicoBId", c."tipo", c."regla", c."mensaje"
+     FROM "MaterialCompatibilidad" c
+     WHERE c."materialTecnicoAId" = ANY($1::text[])
+       AND c."materialTecnicoBId" = ANY($1::text[])`,
+    ids
+  );
+
+  const compatibilityErrors: any[] = [];
+  const compatibilityWarnings: any[] = [];
+
+  for (const row of rows) {
+    const tipo = normalizeTipoCompatibilidad(row?.tipo);
+    const payload = {
+      materialTecnicoAId: String(row.materialTecnicoAId),
+      materialTecnicoBId: String(row.materialTecnicoBId),
+      tipo,
+      regla: row.regla || null,
+      mensaje: row.mensaje || null,
+    };
+    if (tipo === "INCOMPATIBLE") {
+      compatibilityErrors.push(payload);
+    } else if (tipo === "CONDICIONAL") {
+      compatibilityWarnings.push(payload);
+    }
+  }
+
+  return { compatibilityErrors, compatibilityWarnings };
+}
+
 function normalizeOptionalUpperText(value: any): string | null {
   const normalized = (value || "").toString().trim().toUpperCase();
   return normalized ? normalized : null;
 }
 
+function normalizeRolRecetaSugerido(value: any): string | null {
+  const normalized = (value || "").toString().trim().toUpperCase();
+  if (!normalized) return null;
+
+  const aliases: Record<string, string> = {
+    BASE: "BASE",
+    DEP: "DEPENDIENTE",
+    DEPENDIENTE: "DEPENDIENTE",
+    MOD: "MODIFICADOR",
+    MODIFICADOR: "MODIFICADOR",
+    ACTIVADOR: "ACTIVADOR",
+    CONSUMIBLE: "CONSUMIBLE",
+    HERRAMIENTA: "HERRAMIENTA",
+  };
+
+  return aliases[normalized] || normalized;
+}
+
+function normalizeCatalogLabel(value: any): string | null {
+  const normalized = (value || "")
+    .toString()
+    .trim()
+    .replace(/\s+/g, " ")
+    .toUpperCase();
+  return normalized ? normalized : null;
+}
+
+function normalizeUnidadMedida(value: any): string {
+  const normalized = (value || "").toString().trim().toUpperCase();
+  const aliases: Record<string, string> = {
+    KG: "KG",
+    KILO: "KG",
+    KILOGRAMA: "KG",
+    KILOGRAMO: "KG",
+    LT: "LT",
+    L: "LT",
+    LITRO: "LT",
+    LITROS: "LT",
+    UND: "UND",
+    UNIDAD: "UND",
+    UNIDADES: "UND",
+  };
+  return aliases[normalized] || "KG";
+}
+
+function normalizePrioridadProveedor(value: any): number | null {
+  if (value === undefined || value === null || value === "") return null;
+  const parsed = Math.floor(Number(value));
+  if (!Number.isFinite(parsed)) return null;
+  return Math.max(1, Math.min(999, parsed));
+}
+
 function normalizeTiposDependenciaPermitidos(value: any): string | null {
+  const allowed = new Set([
+    "POR_RESULTADO_BASE",
+    "RELACION_INSUMO",
+    "RENDIMIENTO_AREA",
+    "RELACION_ESTEQUIOMETRICA",
+    "RENDIMIENTO_UNIDAD",
+    "MANUAL",
+  ]);
+
   const normalized = (value || "")
     .toString()
     .split(",")
     .map((item: string) => item.trim().toUpperCase())
-    .filter((item: string) => !!item);
+    .filter((item: string) => !!item)
+    .filter((item: string) => allowed.has(item));
 
   if (!normalized.length) return null;
   return Array.from(new Set(normalized)).join(",");
@@ -2236,7 +2571,7 @@ async function resolveMaterialTaxonomyReferences(input: any): Promise<{
   const categoria = normalizeOptionalUpperText(input?.categoria);
   const familiaTecnica = normalizeOptionalUpperText(input?.familiaTecnica);
   const subfamiliaTecnica = normalizeOptionalUpperText(input?.subfamiliaTecnica);
-  const rolRecetaSugerido = normalizeOptionalUpperText(input?.rolRecetaSugerido);
+  const rolRecetaSugerido = normalizeRolRecetaSugerido(input?.rolRecetaSugerido);
 
   const categoriaId = await upsertMaterialCategoria(categoria);
   const familiaTecnicaId = await upsertMaterialFamilia(familiaTecnica, categoriaId);
@@ -3355,6 +3690,613 @@ app.post("/api/templates/:id/versions", async (req, res) => {
 });
 
 // 5. List Materials (con Distribuidores y Precios)
+app.get("/api/material-brands", async (req, res) => {
+  try {
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT "id", "nombre", "creadoEn"
+       FROM "MaterialMarca"
+       ORDER BY "nombre" ASC`
+    );
+
+    res.json(
+      rows.map((row: any) => ({
+        id: String(row.id),
+        nombre: String(row.nombre),
+        creadoEn: row.creadoEn,
+      }))
+    );
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post("/api/material-brands", async (req, res) => {
+  try {
+    const nombre = normalizeCatalogLabel(req.body?.nombre);
+    if (!nombre) {
+      return res.status(400).json({ error: "El nombre de marca/fabricante es obligatorio" });
+    }
+
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `INSERT INTO "MaterialMarca" ("id", "nombre")
+       VALUES ($1, $2)
+       ON CONFLICT ("nombre") DO UPDATE
+       SET "nombre" = EXCLUDED."nombre"
+       RETURNING "id", "nombre", "creadoEn"`,
+      randomUUID(),
+      nombre
+    );
+
+    res.json(rows[0]);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.put("/api/material-brands/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const nombre = normalizeCatalogLabel(req.body?.nombre);
+    if (!nombre) {
+      return res.status(400).json({ error: "El nuevo nombre de marca/fabricante es obligatorio" });
+    }
+
+    const existingRows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT "id", "nombre" FROM "MaterialMarca" WHERE "id" = $1 LIMIT 1`,
+      id
+    );
+    const existing = existingRows?.[0];
+    if (!existing) {
+      return res.status(404).json({ error: "Marca/fabricante no encontrado" });
+    }
+
+    const currentName = String(existing.nombre || "").trim();
+
+    const updated = await (prisma as any).$transaction(async (tx: any) => {
+      const catalogRows: any[] = await tx.$queryRawUnsafe(
+        `UPDATE "MaterialMarca"
+         SET "nombre" = $1
+         WHERE "id" = $2
+         RETURNING "id", "nombre", "creadoEn"`,
+        nombre,
+        id
+      );
+
+      await tx.$executeRawUnsafe(
+        `UPDATE "Material"
+         SET "marca" = $1
+         WHERE UPPER(TRIM(COALESCE("marca", ''))) = UPPER(TRIM($2))`,
+        nombre,
+        currentName
+      );
+
+      return catalogRows?.[0] || null;
+    });
+
+    if (!updated) {
+      return res.status(404).json({ error: "Marca/fabricante no encontrado" });
+    }
+
+    res.json(updated);
+  } catch (e: any) {
+    if (String(e?.message || "").includes("duplicate key value")) {
+      return res.status(409).json({ error: "Ya existe una marca/fabricante con ese nombre" });
+    }
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.delete("/api/material-brands/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const existingRows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT "id", "nombre" FROM "MaterialMarca" WHERE "id" = $1 LIMIT 1`,
+      id
+    );
+    const existing = existingRows?.[0];
+    if (!existing) {
+      return res.status(404).json({ error: "Marca/fabricante no encontrado" });
+    }
+
+    const currentName = String(existing.nombre || "").trim();
+    const usageRows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT COUNT(*)::int AS total
+       FROM "Material"
+       WHERE UPPER(TRIM(COALESCE("marca", ''))) = UPPER(TRIM($1))`,
+      currentName
+    );
+    const usageCount = Number(usageRows?.[0]?.total || 0);
+
+    if (usageCount > 0) {
+      return res.status(409).json({
+        error: `No se puede eliminar: la marca/fabricante está en uso por ${usageCount} insumo(s).`,
+        usageCount,
+      });
+    }
+
+    await (prisma as any).$executeRawUnsafe(
+      `DELETE FROM "MaterialMarca" WHERE "id" = $1`,
+      id
+    );
+
+    res.json({ success: true, id });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get("/api/material-categories", async (req, res) => {
+  try {
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT c."id", c."nombre", c."creadoEn",
+              COALESCE(mc."total", 0)::int AS "usageCount",
+              COALESCE(fc."total", 0)::int AS "familiesCount"
+       FROM "MaterialCategoria" c
+       LEFT JOIN (
+         SELECT "categoriaId", COUNT(*) AS "total"
+         FROM "Material"
+         GROUP BY "categoriaId"
+       ) mc ON mc."categoriaId" = c."id"
+       LEFT JOIN (
+         SELECT "categoriaId", COUNT(*) AS "total"
+         FROM "MaterialFamiliaTecnica"
+         GROUP BY "categoriaId"
+       ) fc ON fc."categoriaId" = c."id"
+       ORDER BY c."nombre" ASC`
+    );
+    res.json(rows);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post("/api/material-categories", async (req, res) => {
+  try {
+    const nombre = normalizeOptionalUpperText(req.body?.nombre);
+    if (!nombre) {
+      return res.status(400).json({ error: "El nombre de categoría es obligatorio" });
+    }
+
+    const id = await upsertMaterialCategoria(nombre);
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT "id", "nombre", "creadoEn" FROM "MaterialCategoria" WHERE "id" = $1 LIMIT 1`,
+      id
+    );
+    res.json(rows?.[0] || { id, nombre });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.put("/api/material-categories/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const nombre = normalizeOptionalUpperText(req.body?.nombre);
+    if (!nombre) {
+      return res.status(400).json({ error: "El nuevo nombre de categoría es obligatorio" });
+    }
+
+    const existingRows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT "id", "nombre" FROM "MaterialCategoria" WHERE "id" = $1 LIMIT 1`,
+      id
+    );
+    const existing = existingRows?.[0];
+    if (!existing) {
+      return res.status(404).json({ error: "Categoría no encontrada" });
+    }
+    const oldName = String(existing.nombre || "").trim().toUpperCase();
+
+    const updated = await (prisma as any).$transaction(async (tx: any) => {
+      const catRows: any[] = await tx.$queryRawUnsafe(
+        `UPDATE "MaterialCategoria" SET "nombre" = $1 WHERE "id" = $2 RETURNING *`,
+        nombre,
+        id
+      );
+
+      await tx.$executeRawUnsafe(
+        `UPDATE "Material"
+         SET "categoria" = $1
+         WHERE "categoriaId" = $2
+            OR UPPER(TRIM(COALESCE("categoria", ''))) = $3`,
+        nombre,
+        id,
+        oldName
+      );
+
+      return catRows?.[0] || null;
+    });
+
+    res.json(updated);
+  } catch (e: any) {
+    if (String(e?.message || "").includes("duplicate key value")) {
+      return res.status(409).json({ error: "Ya existe una categoría con ese nombre" });
+    }
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.delete("/api/material-categories/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const usageRows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT COUNT(*)::int AS total FROM "Material" WHERE "categoriaId" = $1`,
+      id
+    );
+    const familiesRows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT COUNT(*)::int AS total FROM "MaterialFamiliaTecnica" WHERE "categoriaId" = $1`,
+      id
+    );
+    const usage = Number(usageRows?.[0]?.total || 0);
+    const linkedFamilies = Number(familiesRows?.[0]?.total || 0);
+
+    if (usage > 0 || linkedFamilies > 0) {
+      return res.status(409).json({
+        error: `No se puede eliminar: categoría en uso (${usage} insumos, ${linkedFamilies} familias).`,
+      });
+    }
+
+    await (prisma as any).$executeRawUnsafe(`DELETE FROM "MaterialCategoria" WHERE "id" = $1`, id);
+    res.json({ success: true, id });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get("/api/material-families", async (req, res) => {
+  try {
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT f."id", f."nombre", f."categoriaId", c."nombre" AS "categoriaNombre", f."creadoEn",
+              COALESCE(mu."total", 0)::int AS "usageCount",
+              COALESCE(sf."total", 0)::int AS "subfamiliesCount"
+       FROM "MaterialFamiliaTecnica" f
+       LEFT JOIN "MaterialCategoria" c ON c."id" = f."categoriaId"
+       LEFT JOIN (
+         SELECT "familiaTecnicaId", COUNT(*) AS "total"
+         FROM "Material"
+         GROUP BY "familiaTecnicaId"
+       ) mu ON mu."familiaTecnicaId" = f."id"
+       LEFT JOIN (
+         SELECT "familiaId", COUNT(*) AS "total"
+         FROM "MaterialSubfamiliaTecnica"
+         GROUP BY "familiaId"
+       ) sf ON sf."familiaId" = f."id"
+       ORDER BY f."nombre" ASC`
+    );
+    res.json(rows);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post("/api/material-families", async (req, res) => {
+  try {
+    const nombre = normalizeOptionalUpperText(req.body?.nombre);
+    if (!nombre) return res.status(400).json({ error: "El nombre de familia es obligatorio" });
+
+    let categoriaId: string | null = req.body?.categoriaId ? String(req.body.categoriaId).trim() : null;
+    const categoriaNombre = normalizeOptionalUpperText(req.body?.categoriaNombre);
+    if (!categoriaId && categoriaNombre) {
+      categoriaId = await upsertMaterialCategoria(categoriaNombre);
+    }
+
+    const id = await upsertMaterialFamilia(nombre, categoriaId);
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT f.*, c."nombre" AS "categoriaNombre"
+       FROM "MaterialFamiliaTecnica" f
+       LEFT JOIN "MaterialCategoria" c ON c."id" = f."categoriaId"
+       WHERE f."id" = $1 LIMIT 1`,
+      id
+    );
+    res.json(rows?.[0] || { id, nombre, categoriaId });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.put("/api/material-families/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const nombre = normalizeOptionalUpperText(req.body?.nombre);
+    if (!nombre) return res.status(400).json({ error: "El nuevo nombre de familia es obligatorio" });
+
+    const existingRows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT "id", "nombre" FROM "MaterialFamiliaTecnica" WHERE "id" = $1 LIMIT 1`,
+      id
+    );
+    const existing = existingRows?.[0];
+    if (!existing) return res.status(404).json({ error: "Familia técnica no encontrada" });
+    const oldName = String(existing.nombre || "").trim().toUpperCase();
+
+    let categoriaId: string | null = req.body?.categoriaId ? String(req.body.categoriaId).trim() : null;
+    const categoriaNombre = normalizeOptionalUpperText(req.body?.categoriaNombre);
+    if (!categoriaId && categoriaNombre) {
+      categoriaId = await upsertMaterialCategoria(categoriaNombre);
+    }
+
+    const updated = await (prisma as any).$transaction(async (tx: any) => {
+      const famRows: any[] = await tx.$queryRawUnsafe(
+        `UPDATE "MaterialFamiliaTecnica"
+         SET "nombre" = $1,
+             "categoriaId" = COALESCE($2, "categoriaId")
+         WHERE "id" = $3
+         RETURNING *`,
+        nombre,
+        categoriaId,
+        id
+      );
+
+      await tx.$executeRawUnsafe(
+        `UPDATE "Material"
+         SET "familiaTecnica" = $1,
+             "familiaTecnicaId" = $2
+         WHERE "familiaTecnicaId" = $2
+            OR UPPER(TRIM(COALESCE("familiaTecnica", ''))) = $3`,
+        nombre,
+        id,
+        oldName
+      );
+
+      return famRows?.[0] || null;
+    });
+
+    res.json(updated);
+  } catch (e: any) {
+    if (String(e?.message || "").includes("duplicate key value")) {
+      return res.status(409).json({ error: "Ya existe una familia con ese nombre" });
+    }
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.delete("/api/material-families/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const usageRows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT COUNT(*)::int AS total FROM "Material" WHERE "familiaTecnicaId" = $1`,
+      id
+    );
+    const subRows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT COUNT(*)::int AS total FROM "MaterialSubfamiliaTecnica" WHERE "familiaId" = $1`,
+      id
+    );
+    const usage = Number(usageRows?.[0]?.total || 0);
+    const linkedSub = Number(subRows?.[0]?.total || 0);
+
+    if (usage > 0 || linkedSub > 0) {
+      return res.status(409).json({
+        error: `No se puede eliminar: familia en uso (${usage} insumos, ${linkedSub} subfamilias).`,
+      });
+    }
+
+    await (prisma as any).$executeRawUnsafe(`DELETE FROM "MaterialFamiliaTecnica" WHERE "id" = $1`, id);
+    res.json({ success: true, id });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get("/api/material-subfamilies", async (req, res) => {
+  try {
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT s."id", s."nombre", s."familiaId", f."nombre" AS "familiaNombre", s."creadoEn",
+              COALESCE(mu."total", 0)::int AS "usageCount"
+       FROM "MaterialSubfamiliaTecnica" s
+       LEFT JOIN "MaterialFamiliaTecnica" f ON f."id" = s."familiaId"
+       LEFT JOIN (
+         SELECT "subfamiliaTecnicaId", COUNT(*) AS "total"
+         FROM "Material"
+         GROUP BY "subfamiliaTecnicaId"
+       ) mu ON mu."subfamiliaTecnicaId" = s."id"
+       ORDER BY s."nombre" ASC`
+    );
+    res.json(rows);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post("/api/material-subfamilies", async (req, res) => {
+  try {
+    const nombre = normalizeOptionalUpperText(req.body?.nombre);
+    if (!nombre) return res.status(400).json({ error: "El nombre de subfamilia es obligatorio" });
+
+    let familiaId: string | null = req.body?.familiaId ? String(req.body.familiaId).trim() : null;
+    const familiaNombre = normalizeOptionalUpperText(req.body?.familiaNombre);
+    if (!familiaId && familiaNombre) {
+      familiaId = await upsertMaterialFamilia(familiaNombre, null);
+    }
+
+    const id = await upsertMaterialSubfamilia(nombre, familiaId);
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT s.*, f."nombre" AS "familiaNombre"
+       FROM "MaterialSubfamiliaTecnica" s
+       LEFT JOIN "MaterialFamiliaTecnica" f ON f."id" = s."familiaId"
+       WHERE s."id" = $1 LIMIT 1`,
+      id
+    );
+    res.json(rows?.[0] || { id, nombre, familiaId });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.put("/api/material-subfamilies/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const nombre = normalizeOptionalUpperText(req.body?.nombre);
+    if (!nombre) return res.status(400).json({ error: "El nuevo nombre de subfamilia es obligatorio" });
+
+    const existingRows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT "id", "nombre" FROM "MaterialSubfamiliaTecnica" WHERE "id" = $1 LIMIT 1`,
+      id
+    );
+    const existing = existingRows?.[0];
+    if (!existing) return res.status(404).json({ error: "Subfamilia técnica no encontrada" });
+    const oldName = String(existing.nombre || "").trim().toUpperCase();
+
+    let familiaId: string | null = req.body?.familiaId ? String(req.body.familiaId).trim() : null;
+    const familiaNombre = normalizeOptionalUpperText(req.body?.familiaNombre);
+    if (!familiaId && familiaNombre) {
+      familiaId = await upsertMaterialFamilia(familiaNombre, null);
+    }
+
+    const updated = await (prisma as any).$transaction(async (tx: any) => {
+      const subRows: any[] = await tx.$queryRawUnsafe(
+        `UPDATE "MaterialSubfamiliaTecnica"
+         SET "nombre" = $1,
+             "familiaId" = COALESCE($2, "familiaId")
+         WHERE "id" = $3
+         RETURNING *`,
+        nombre,
+        familiaId,
+        id
+      );
+
+      await tx.$executeRawUnsafe(
+        `UPDATE "Material"
+         SET "subfamiliaTecnica" = $1,
+             "subfamiliaTecnicaId" = $2
+         WHERE "subfamiliaTecnicaId" = $2
+            OR UPPER(TRIM(COALESCE("subfamiliaTecnica", ''))) = $3`,
+        nombre,
+        id,
+        oldName
+      );
+
+      return subRows?.[0] || null;
+    });
+
+    res.json(updated);
+  } catch (e: any) {
+    if (String(e?.message || "").includes("duplicate key value")) {
+      return res.status(409).json({ error: "Ya existe una subfamilia con ese nombre" });
+    }
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.delete("/api/material-subfamilies/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const usageRows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT COUNT(*)::int AS total FROM "Material" WHERE "subfamiliaTecnicaId" = $1`,
+      id
+    );
+    const usage = Number(usageRows?.[0]?.total || 0);
+    if (usage > 0) {
+      return res.status(409).json({ error: `No se puede eliminar: subfamilia en uso por ${usage} insumo(s).` });
+    }
+
+    await (prisma as any).$executeRawUnsafe(`DELETE FROM "MaterialSubfamiliaTecnica" WHERE "id" = $1`, id);
+    res.json({ success: true, id });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get("/api/material-roles", async (req, res) => {
+  try {
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT r."id", r."codigo", r."nombre", r."creadoEn",
+              COALESCE(mu."total", 0)::int AS "usageCount"
+       FROM "MaterialRolReceta" r
+       LEFT JOIN (
+         SELECT "rolRecetaSugeridoId", COUNT(*) AS "total"
+         FROM "Material"
+         GROUP BY "rolRecetaSugeridoId"
+       ) mu ON mu."rolRecetaSugeridoId" = r."id"
+       ORDER BY r."codigo" ASC`
+    );
+    res.json(rows);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post("/api/material-roles", async (req, res) => {
+  try {
+    const codigo = normalizeRolRecetaSugerido(req.body?.codigo || req.body?.nombre);
+    if (!codigo) return res.status(400).json({ error: "El código de rol es obligatorio" });
+
+    const id = await upsertMaterialRol(codigo);
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT "id", "codigo", "nombre", "creadoEn" FROM "MaterialRolReceta" WHERE "id" = $1 LIMIT 1`,
+      id
+    );
+    res.json(rows?.[0] || { id, codigo, nombre: codigo });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.put("/api/material-roles/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const codigo = normalizeRolRecetaSugerido(req.body?.codigo || req.body?.nombre);
+    if (!codigo) return res.status(400).json({ error: "El nuevo código de rol es obligatorio" });
+
+    const existingRows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT "id", "codigo" FROM "MaterialRolReceta" WHERE "id" = $1 LIMIT 1`,
+      id
+    );
+    const existing = existingRows?.[0];
+    if (!existing) return res.status(404).json({ error: "Rol receta no encontrado" });
+    const oldCode = String(existing.codigo || "").trim().toUpperCase();
+
+    const updated = await (prisma as any).$transaction(async (tx: any) => {
+      const rolRows: any[] = await tx.$queryRawUnsafe(
+        `UPDATE "MaterialRolReceta"
+         SET "codigo" = $1,
+             "nombre" = $1
+         WHERE "id" = $2
+         RETURNING *`,
+        codigo,
+        id
+      );
+
+      await tx.$executeRawUnsafe(
+        `UPDATE "Material"
+         SET "rolRecetaSugerido" = $1,
+             "rolRecetaSugeridoId" = $2
+         WHERE "rolRecetaSugeridoId" = $2
+            OR UPPER(TRIM(COALESCE("rolRecetaSugerido", ''))) = $3`,
+        codigo,
+        id,
+        oldCode
+      );
+
+      return rolRows?.[0] || null;
+    });
+
+    res.json(updated);
+  } catch (e: any) {
+    if (String(e?.message || "").includes("duplicate key value")) {
+      return res.status(409).json({ error: "Ya existe un rol con ese código" });
+    }
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.delete("/api/material-roles/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    const usageRows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT COUNT(*)::int AS total FROM "Material" WHERE "rolRecetaSugeridoId" = $1`,
+      id
+    );
+    const usage = Number(usageRows?.[0]?.total || 0);
+    if (usage > 0) {
+      return res.status(409).json({ error: `No se puede eliminar: rol en uso por ${usage} insumo(s).` });
+    }
+
+    await (prisma as any).$executeRawUnsafe(`DELETE FROM "MaterialRolReceta" WHERE "id" = $1`, id);
+    res.json({ success: true, id });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 app.get("/api/materials", async (req, res) => {
   try {
     const includeMarked = String(req.query?.includeMarked || "").trim() === "1";
@@ -3390,6 +4332,9 @@ app.get("/api/materials", async (req, res) => {
 app.post("/api/materials", async (req, res) => {
   try {
     const data = req.body;
+    const materialTecnicoId = data?.materialTecnicoId
+      ? String(data.materialTecnicoId).trim()
+      : "";
     const normalizedInputName = normalizeMaterialName(data?.nombre);
     const taxonomy = await resolveMaterialTaxonomyReferences(data);
 
@@ -3446,10 +4391,33 @@ app.post("/api/materials", async (req, res) => {
       }
     }
 
+    if (materialTecnicoId) {
+      const mtRows: any[] = await (prisma as any).$queryRawUnsafe(
+        `SELECT "id" FROM "MaterialTecnico" WHERE "id" = $1 LIMIT 1`,
+        materialTecnicoId
+      );
+      const mtExists = Array.isArray(mtRows) && mtRows.length > 0;
+
+      if (!mtExists) {
+        return res.status(400).json({
+          error: "El material tecnico seleccionado no existe",
+        });
+      }
+    }
+
     const material = await (prisma as any).material.create({
       data: {
         ...data,
+        marca: normalizeCatalogLabel(data?.marca),
+        unidadComercial: normalizeCatalogLabel(data?.unidadComercial),
+        materialTecnicoId: materialTecnicoId || null,
+        prioridadProveedor: normalizePrioridadProveedor(data?.prioridadProveedor),
+        precioReferencial:
+          data?.precioReferencial === undefined || data?.precioReferencial === null || data?.precioReferencial === ""
+            ? null
+            : Number(data.precioReferencial),
         contenidoNeto: Number(data.contenidoNeto),
+        unidadMedida: normalizeUnidadMedida(data?.unidadMedida),
         pesoBruto: Number(data.pesoBruto),
         rendimientoTeorico: data.rendimientoTeorico
           ? Number(data.rendimientoTeorico)
@@ -3874,6 +4842,9 @@ app.post("/api/expert/technical-validation", async (req, res) => {
         );
 
     const validation = runTechnicalValidation(diagnosticoInput, sistemas);
+    const materialTecnicoIds = collectMaterialTecnicoIdsFromRequest(req.body);
+    const dependencyGraph = await getMaterialDependencyGraph(materialTecnicoIds);
+    const compatibility = await evaluateMaterialCompatibility(materialTecnicoIds);
 
     res.json({
       allowApu: validation.allowApu,
@@ -3884,6 +4855,9 @@ app.post("/api/expert/technical-validation", async (req, res) => {
       },
       blockedSystems: validation.blockedSystems,
       issues: validation.issues,
+      dependencyGraph,
+      compatibilityErrors: compatibility.compatibilityErrors,
+      compatibilityWarnings: compatibility.compatibilityWarnings,
     });
   } catch (e: any) {
     res.status(400).json({ error: e.message });
@@ -3938,6 +4912,7 @@ app.post("/api/expert/commercial-options", async (req, res) => {
          m."unidadComercial",
          m."materialTecnicoId",
          m."prioridadProveedor",
+         m."precioReferencial",
          COALESCE(m."activo", TRUE) AS "activo",
          COALESCE(
            (
@@ -3945,6 +4920,7 @@ app.post("/api/expert/commercial-options", async (req, res) => {
              FROM "Suministro" s
              WHERE s."materialId" = m."id" AND s."disponibilidad" = TRUE
            ),
+           COALESCE(m."precioReferencial", 0),
            0
          ) AS "unitPrice"
        FROM "Material" m
@@ -4391,12 +5367,19 @@ app.put("/api/materials/:id", async (req, res) => {
       dependeDeMaterialBaseId,
       contenidoNeto,
       unidadMedida,
+      materialTecnicoId,
+      prioridadProveedor,
+      precioReferencial,
       pesoBruto,
       tipoRendimiento,
       rendimientoTeorico,
       desperdicioSugerido,
     } = req.body;
     const taxonomy = await resolveMaterialTaxonomyReferences(req.body);
+    const normalizedMaterialTecnicoId =
+      materialTecnicoId === undefined || materialTecnicoId === null || String(materialTecnicoId).trim() === ""
+        ? null
+        : String(materialTecnicoId).trim();
 
     const normalizedInputName = normalizeMaterialName(nombre);
 
@@ -4446,49 +5429,87 @@ app.put("/api/materials/:id", async (req, res) => {
       }
     }
 
-    const material = await (prisma as any).material.update({
-      where: { id },
-      data: {
-        nombre,
-        marca,
-        categoria: taxonomy.categoria || categoria,
-        categoriaId: taxonomy.categoriaId,
-        descripcion:
-          descripcion === undefined || descripcion === null
-            ? undefined
-            : String(descripcion),
-        unidadComercial,
-        contenidoNeto:
-          contenidoNeto === undefined || contenidoNeto === null || contenidoNeto === ""
-            ? undefined
-            : Number(contenidoNeto),
-        unidadMedida,
-        pesoBruto:
-          pesoBruto === undefined || pesoBruto === null || pesoBruto === ""
-            ? undefined
-            : Number(pesoBruto),
-        familiaTecnica: taxonomy.familiaTecnica,
-        familiaTecnicaId: taxonomy.familiaTecnicaId,
-        subfamiliaTecnica: taxonomy.subfamiliaTecnica,
-        subfamiliaTecnicaId: taxonomy.subfamiliaTecnicaId,
-        rolRecetaSugerido: taxonomy.rolRecetaSugerido,
-        rolRecetaSugeridoId: taxonomy.rolRecetaSugeridoId,
-        dependeDeMaterialBaseId: normalizedResolvedRole === "BASE" ? null : resolvedBaseDependencyId,
-        tiposDependenciaPermitidos: normalizeTiposDependenciaPermitidos(
-          tiposDependenciaPermitidos
-        ),
-        tipoRendimiento: normalizeTipoRendimiento(tipoRendimiento),
-        rendimientoTeorico:
-          rendimientoTeorico === undefined || rendimientoTeorico === null || rendimientoTeorico === ""
-            ? null
-            : Number(rendimientoTeorico),
-        desperdicioSugerido:
-          desperdicioSugerido === undefined || desperdicioSugerido === null || desperdicioSugerido === ""
-            ? undefined
-            : Number(desperdicioSugerido),
-      },
-    });
-    res.json(material);
+    if (normalizedMaterialTecnicoId) {
+      const mtRows: any[] = await (prisma as any).$queryRawUnsafe(
+        `SELECT "id" FROM "MaterialTecnico" WHERE "id" = $1 LIMIT 1`,
+        normalizedMaterialTecnicoId
+      );
+      const mtExists = Array.isArray(mtRows) && mtRows.length > 0;
+
+      if (!mtExists) {
+        return res.status(400).json({
+          error: "El material tecnico seleccionado no existe",
+        });
+      }
+    }
+
+    const updateData: Record<string, any> = {
+      nombre,
+      marca: normalizeCatalogLabel(marca),
+      categoria: taxonomy.categoria || categoria,
+      categoriaId: taxonomy.categoriaId,
+      unidadComercial: normalizeCatalogLabel(unidadComercial),
+      materialTecnicoId: normalizedMaterialTecnicoId,
+      prioridadProveedor: normalizePrioridadProveedor(prioridadProveedor),
+      precioReferencial:
+        precioReferencial === undefined || precioReferencial === null || precioReferencial === ""
+          ? null
+          : Number(precioReferencial),
+      unidadMedida: normalizeUnidadMedida(unidadMedida),
+      familiaTecnica: taxonomy.familiaTecnica,
+      familiaTecnicaId: taxonomy.familiaTecnicaId,
+      subfamiliaTecnica: taxonomy.subfamiliaTecnica,
+      subfamiliaTecnicaId: taxonomy.subfamiliaTecnicaId,
+      rolRecetaSugerido: taxonomy.rolRecetaSugerido,
+      rolRecetaSugeridoId: taxonomy.rolRecetaSugeridoId,
+      dependeDeMaterialBaseId: normalizedResolvedRole === "BASE" ? null : resolvedBaseDependencyId,
+      tiposDependenciaPermitidos: normalizeTiposDependenciaPermitidos(tiposDependenciaPermitidos),
+      tipoRendimiento: normalizeTipoRendimiento(tipoRendimiento),
+      rendimientoTeorico:
+        rendimientoTeorico === undefined || rendimientoTeorico === null || rendimientoTeorico === ""
+          ? null
+          : Number(rendimientoTeorico),
+    };
+
+    if (descripcion !== undefined && descripcion !== null) {
+      updateData.descripcion = String(descripcion);
+    }
+    if (contenidoNeto !== undefined && contenidoNeto !== null && contenidoNeto !== "") {
+      updateData.contenidoNeto = Number(contenidoNeto);
+    }
+    if (pesoBruto !== undefined && pesoBruto !== null && pesoBruto !== "") {
+      updateData.pesoBruto = Number(pesoBruto);
+    }
+    if (desperdicioSugerido !== undefined && desperdicioSugerido !== null && desperdicioSugerido !== "") {
+      updateData.desperdicioSugerido = Number(desperdicioSugerido);
+    }
+
+    const entries = Object.entries(updateData).filter(([, value]) => value !== undefined);
+    if (!entries.length) {
+      return res.status(400).json({ error: "No hay campos válidos para actualizar" });
+    }
+
+    const setClauses: string[] = [];
+    const params: any[] = [];
+    for (const [column, value] of entries) {
+      params.push(value);
+      setClauses.push(`"${column}" = $${params.length}`);
+    }
+    params.push(id);
+
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `UPDATE "Material"
+       SET ${setClauses.join(", ")}
+       WHERE "id" = $${params.length}
+       RETURNING *`,
+      ...params
+    );
+
+    if (!rows?.length) {
+      return res.status(404).json({ error: "Material no encontrado" });
+    }
+
+    res.json(rows[0]);
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
@@ -4582,6 +5603,398 @@ app.post("/api/materials/:id/restore", async (req, res) => {
     });
 
     res.json({ success: true, material: restored, message: "Insumo restaurado desde papelera." });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// --- SPRINT 1: MATERIAL TECH ---
+
+app.get("/api/material-tech", async (req, res) => {
+  try {
+    const search = String(req.query?.search || "").trim();
+    const includeInactive = String(req.query?.includeInactive || "false").toLowerCase() === "true";
+
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT
+         mt."id",
+         mt."code",
+         mt."nombre",
+         mt."nombreGenerico",
+         mt."categoria",
+         mt."tipoInsumo",
+         mt."baseQuimica",
+         mt."densidad",
+         mt."esKit",
+         mt."activo",
+         mt."descripcion",
+         mt."funcionTecnicaId",
+         ft."nombre" AS "funcionTecnicaNombre",
+         mt."unidadBaseId",
+         u."simbolo" AS "unidadBaseSimbolo",
+         u."tipo" AS "unidadBaseTipo",
+         mt."creadoEn"
+       FROM "MaterialTecnico" mt
+       LEFT JOIN "FuncionTecnica" ft ON ft."id" = mt."funcionTecnicaId"
+       LEFT JOIN "Unidad" u ON u."id" = mt."unidadBaseId"
+       WHERE ($1::boolean = TRUE OR COALESCE(mt."activo", TRUE) = TRUE)
+         AND (
+           $2::text = ''
+           OR mt."nombre" ILIKE ('%' || $2 || '%')
+           OR COALESCE(mt."nombreGenerico", '') ILIKE ('%' || $2 || '%')
+           OR COALESCE(mt."code", '') ILIKE ('%' || $2 || '%')
+           OR COALESCE(mt."categoria", '') ILIKE ('%' || $2 || '%')
+         )
+       ORDER BY mt."nombre" ASC`,
+      includeInactive,
+      search
+    );
+
+    res.json(rows);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post("/api/material-tech", async (req, res) => {
+  try {
+    const data = req.body || {};
+    const nombre = String(data?.nombre || "").trim();
+    const categoria = String(data?.categoria || "").trim().toUpperCase();
+
+    if (!nombre) {
+      return res.status(400).json({ error: "El nombre tecnico es obligatorio" });
+    }
+
+    if (!categoria) {
+      return res.status(400).json({ error: "La categoria tecnica es obligatoria" });
+    }
+
+    const rowId = randomUUID();
+    const codeRaw = String(data?.code || "").trim().toUpperCase();
+    const code = codeRaw || null;
+
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `INSERT INTO "MaterialTecnico"
+        ("id", "code", "nombre", "nombreGenerico", "categoria", "tipoInsumo", "baseQuimica", "funcionTecnicaId", "unidadBaseId", "densidad", "esKit", "descripcion", "activo")
+       VALUES
+        ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, COALESCE($11, FALSE), $12, COALESCE($13, TRUE))
+       RETURNING *`,
+      rowId,
+      code,
+      nombre,
+      data?.nombreGenerico ? String(data.nombreGenerico).trim() : null,
+      categoria,
+      normalizeTipoInsumo(data?.tipoInsumo),
+      normalizeBaseQuimica(data?.baseQuimica),
+      data?.funcionTecnicaId ? String(data.funcionTecnicaId).trim() : null,
+      data?.unidadBaseId ? String(data.unidadBaseId).trim() : null,
+      data?.densidad === undefined || data?.densidad === null || data?.densidad === "" ? null : Number(data.densidad),
+      data?.esKit === true,
+      data?.descripcion ? String(data.descripcion) : null,
+      data?.activo === undefined ? true : data?.activo === true
+    );
+
+    res.json(rows?.[0] || null);
+  } catch (e: any) {
+    if (String(e?.message || "").includes("MaterialTecnico_nombre_key")) {
+      return res.status(409).json({ error: "Ya existe un material tecnico con ese nombre" });
+    }
+    if (String(e?.message || "").includes("MaterialTecnico_code_key")) {
+      return res.status(409).json({ error: "Ya existe un material tecnico con ese code" });
+    }
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.put("/api/material-tech/:id", async (req, res) => {
+  try {
+    const id = String(req.params.id || "").trim();
+    if (!id) {
+      return res.status(400).json({ error: "ID invalido" });
+    }
+
+    const data = req.body || {};
+    const nombre = String(data?.nombre || "").trim();
+    const categoria = String(data?.categoria || "").trim().toUpperCase();
+
+    if (!nombre) {
+      return res.status(400).json({ error: "El nombre tecnico es obligatorio" });
+    }
+
+    if (!categoria) {
+      return res.status(400).json({ error: "La categoria tecnica es obligatoria" });
+    }
+
+    const codeRaw = String(data?.code || "").trim().toUpperCase();
+    const code = codeRaw || null;
+
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `UPDATE "MaterialTecnico"
+       SET
+         "code" = $2,
+         "nombre" = $3,
+         "nombreGenerico" = $4,
+         "categoria" = $5,
+         "tipoInsumo" = $6,
+         "baseQuimica" = $7,
+         "funcionTecnicaId" = $8,
+         "unidadBaseId" = $9,
+         "densidad" = $10,
+         "esKit" = COALESCE($11, FALSE),
+         "descripcion" = $12,
+         "activo" = COALESCE($13, TRUE)
+       WHERE "id" = $1
+       RETURNING *`,
+      id,
+      code,
+      nombre,
+      data?.nombreGenerico ? String(data.nombreGenerico).trim() : null,
+      categoria,
+      normalizeTipoInsumo(data?.tipoInsumo),
+      normalizeBaseQuimica(data?.baseQuimica),
+      data?.funcionTecnicaId ? String(data.funcionTecnicaId).trim() : null,
+      data?.unidadBaseId ? String(data.unidadBaseId).trim() : null,
+      data?.densidad === undefined || data?.densidad === null || data?.densidad === "" ? null : Number(data.densidad),
+      data?.esKit === true,
+      data?.descripcion ? String(data.descripcion) : null,
+      data?.activo === undefined ? true : data?.activo === true
+    );
+
+    if (!rows?.length) {
+      return res.status(404).json({ error: "Material tecnico no encontrado" });
+    }
+
+    res.json(rows[0]);
+  } catch (e: any) {
+    if (String(e?.message || "").includes("MaterialTecnico_nombre_key")) {
+      return res.status(409).json({ error: "Ya existe un material tecnico con ese nombre" });
+    }
+    if (String(e?.message || "").includes("MaterialTecnico_code_key")) {
+      return res.status(409).json({ error: "Ya existe un material tecnico con ese code" });
+    }
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post("/api/material-tech/:id/dependencies", async (req, res) => {
+  try {
+    const materialTecnicoId = String(req.params.id || "").trim();
+    const materialTecnicoPadreId = String(req.body?.materialTecnicoPadreId || "").trim();
+    if (!materialTecnicoId || !materialTecnicoPadreId) {
+      return res.status(400).json({ error: "materialTecnicoId y materialTecnicoPadreId son obligatorios" });
+    }
+
+    if (materialTecnicoId === materialTecnicoPadreId) {
+      return res.status(400).json({ error: "Un material tecnico no puede depender de si mismo" });
+    }
+
+    const fuenteCalculo = normalizeFuenteCalculo(req.body?.fuenteCalculo);
+    const ratioMezcla = req.body?.ratioMezcla === undefined || req.body?.ratioMezcla === null || req.body?.ratioMezcla === ""
+      ? null
+      : Number(req.body.ratioMezcla);
+    const orden = Math.max(0, Math.floor(Number(req.body?.orden) || 0));
+
+    // Detectar ciclos antes de persistir la arista nueva (hijo -> padre).
+    const currentGraph = await getMaterialDependencyGraph();
+    const adjacency = new Map<string, string[]>();
+    for (const node of currentGraph.nodes) adjacency.set(String(node.id), []);
+    for (const edge of currentGraph.edges) {
+      const arr = adjacency.get(String(edge.from)) || [];
+      arr.push(String(edge.to));
+      adjacency.set(String(edge.from), arr);
+    }
+    const arrNew = adjacency.get(materialTecnicoId) || [];
+    arrNew.push(materialTecnicoPadreId);
+    adjacency.set(materialTecnicoId, arrNew);
+
+    const seen = new Set<string>();
+    const stack = [materialTecnicoPadreId];
+    let closesCycle = false;
+    while (stack.length > 0) {
+      const node = String(stack.pop());
+      if (node === materialTecnicoId) {
+        closesCycle = true;
+        break;
+      }
+      if (seen.has(node)) continue;
+      seen.add(node);
+      const next = adjacency.get(node) || [];
+      for (const n of next) stack.push(String(n));
+    }
+
+    if (closesCycle) {
+      return res.status(409).json({
+        error: "La dependencia propuesta crea un ciclo en el grafo de materiales tecnicos",
+        dependencyGraph: {
+          hasCycle: true,
+          attemptedEdge: {
+            from: materialTecnicoId,
+            to: materialTecnicoPadreId,
+            fuenteCalculo,
+          },
+        },
+      });
+    }
+
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `INSERT INTO "MaterialDependencia"
+        ("id", "materialTecnicoId", "materialTecnicoPadreId", "fuenteCalculo", "ratioMezcla", "orden")
+       VALUES
+        ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT ("materialTecnicoId", "materialTecnicoPadreId", "fuenteCalculo") DO UPDATE
+       SET "ratioMezcla" = EXCLUDED."ratioMezcla",
+           "orden" = EXCLUDED."orden"
+       RETURNING *`,
+      randomUUID(),
+      materialTecnicoId,
+      materialTecnicoPadreId,
+      fuenteCalculo,
+      ratioMezcla,
+      orden
+    );
+
+    res.json(rows?.[0] || null);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get("/api/material-tech/:id/dependencies", async (req, res) => {
+  try {
+    const materialTecnicoId = String(req.params.id || "").trim();
+    if (!materialTecnicoId) {
+      return res.status(400).json({ error: "ID de material tecnico invalido" });
+    }
+
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT d."id", d."materialTecnicoId", d."materialTecnicoPadreId", d."fuenteCalculo", d."ratioMezcla", d."orden",
+              mt."nombre" AS "materialNombre", mtp."nombre" AS "padreNombre"
+       FROM "MaterialDependencia" d
+       LEFT JOIN "MaterialTecnico" mt ON mt."id" = d."materialTecnicoId"
+       LEFT JOIN "MaterialTecnico" mtp ON mtp."id" = d."materialTecnicoPadreId"
+       WHERE d."materialTecnicoId" = $1 OR d."materialTecnicoPadreId" = $1
+       ORDER BY d."orden" ASC, d."creadoEn" ASC`,
+      materialTecnicoId
+    );
+
+    res.json(rows);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.delete("/api/material-tech/:id/dependencies/:dependencyId", async (req, res) => {
+  try {
+    const materialTecnicoId = String(req.params.id || "").trim();
+    const dependencyId = String(req.params.dependencyId || "").trim();
+    if (!materialTecnicoId || !dependencyId) {
+      return res.status(400).json({ error: "Parametros invalidos" });
+    }
+
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `DELETE FROM "MaterialDependencia"
+       WHERE "id" = $1 AND ("materialTecnicoId" = $2 OR "materialTecnicoPadreId" = $2)
+       RETURNING "id"`,
+      dependencyId,
+      materialTecnicoId
+    );
+
+    if (!rows?.length) {
+      return res.status(404).json({ error: "Dependencia no encontrada" });
+    }
+
+    res.json({ success: true, deletedId: dependencyId });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post("/api/material-tech/:id/compatibility", async (req, res) => {
+  try {
+    const materialTecnicoAId = String(req.params.id || "").trim();
+    const materialTecnicoBId = String(req.body?.materialTecnicoBId || "").trim();
+    if (!materialTecnicoAId || !materialTecnicoBId) {
+      return res.status(400).json({ error: "materialTecnicoAId y materialTecnicoBId son obligatorios" });
+    }
+
+    if (materialTecnicoAId === materialTecnicoBId) {
+      return res.status(400).json({ error: "La compatibilidad requiere dos materiales tecnicos distintos" });
+    }
+
+    const tipo = normalizeTipoCompatibilidad(req.body?.tipo);
+    const regla = req.body?.regla ? String(req.body.regla) : null;
+    const mensaje = req.body?.mensaje ? String(req.body.mensaje) : null;
+
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `INSERT INTO "MaterialCompatibilidad"
+        ("id", "materialTecnicoAId", "materialTecnicoBId", "tipo", "regla", "mensaje")
+       VALUES
+        ($1, $2, $3, $4, $5, $6)
+       ON CONFLICT ("materialTecnicoAId", "materialTecnicoBId") DO UPDATE
+       SET "tipo" = EXCLUDED."tipo",
+           "regla" = EXCLUDED."regla",
+           "mensaje" = EXCLUDED."mensaje"
+       RETURNING *`,
+      randomUUID(),
+      materialTecnicoAId,
+      materialTecnicoBId,
+      tipo,
+      regla,
+      mensaje
+    );
+
+    res.json(rows?.[0] || null);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.get("/api/material-tech/:id/compatibility", async (req, res) => {
+  try {
+    const materialTecnicoId = String(req.params.id || "").trim();
+    if (!materialTecnicoId) {
+      return res.status(400).json({ error: "ID de material tecnico invalido" });
+    }
+
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `SELECT c."id", c."materialTecnicoAId", c."materialTecnicoBId", c."tipo", c."regla", c."mensaje",
+              a."nombre" AS "materialANombre", b."nombre" AS "materialBNombre"
+       FROM "MaterialCompatibilidad" c
+       LEFT JOIN "MaterialTecnico" a ON a."id" = c."materialTecnicoAId"
+       LEFT JOIN "MaterialTecnico" b ON b."id" = c."materialTecnicoBId"
+       WHERE c."materialTecnicoAId" = $1 OR c."materialTecnicoBId" = $1
+       ORDER BY c."creadoEn" DESC`,
+      materialTecnicoId
+    );
+
+    res.json(rows);
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.delete("/api/material-tech/:id/compatibility/:compatibilityId", async (req, res) => {
+  try {
+    const materialTecnicoId = String(req.params.id || "").trim();
+    const compatibilityId = String(req.params.compatibilityId || "").trim();
+    if (!materialTecnicoId || !compatibilityId) {
+      return res.status(400).json({ error: "Parametros invalidos" });
+    }
+
+    const rows: any[] = await (prisma as any).$queryRawUnsafe(
+      `DELETE FROM "MaterialCompatibilidad"
+       WHERE "id" = $1 AND ("materialTecnicoAId" = $2 OR "materialTecnicoBId" = $2)
+       RETURNING "id"`,
+      compatibilityId,
+      materialTecnicoId
+    );
+
+    if (!rows?.length) {
+      return res.status(404).json({ error: "Registro de compatibilidad no encontrado" });
+    }
+
+    res.json({ success: true, deletedId: compatibilityId });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
@@ -4986,6 +6399,54 @@ app.put("/api/tasks/:id", async (req, res) => {
   }
 });
 
+app.delete("/api/tasks/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    const task = await (prisma as any).tarea.findUnique({
+      where: { id },
+      select: { id: true, espacioId: true },
+    });
+
+    if (!task) {
+      return res.status(404).json({ error: "Actividad no encontrada" });
+    }
+
+    const isClosed = await isProjectClosedBySpaceId(task.espacioId);
+    if (isClosed) {
+      return res.status(409).json({
+        error:
+          "El presupuesto del proyecto está CERRADO. Debes crear una adenda/revisión antes de eliminar actividades.",
+      });
+    }
+
+    await (prisma as any).$transaction(async (tx: any) => {
+      await tx.$executeRawUnsafe(
+        `DELETE FROM "AsignacionRecurso" WHERE "tareaId" = $1`,
+        id
+      );
+      await tx.$executeRawUnsafe(
+        `DELETE FROM "AsignacionPersonal" WHERE "tareaId" = $1`,
+        id
+      );
+      await tx.$executeRawUnsafe(
+        `DELETE FROM "DependenciaTarea" WHERE "predecesoraId" = $1 OR "sucesoraId" = $1`,
+        id
+      );
+      await tx.$executeRawUnsafe(
+        `DELETE FROM "ExpertDecisionTrace" WHERE "tareaId" = $1`,
+        id
+      );
+
+      await tx.tarea.delete({ where: { id } });
+    });
+
+    res.json({ success: true, id });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
 // D6: aplicar paquete experto a actividad (source=EXPERTO + trace)
 app.post("/api/tasks/:id/apply-expert", async (req, res) => {
   try {
@@ -5177,7 +6638,9 @@ app.post("/api/tasks/dependencies", async (req, res) => {
     await ensureTemplateSupplyColumns();
     await ensureEspacioSubGeometriasColumn();
     await ensureExpertMvpCore();
+    await ensureMaterialTechSprint1();
     await ensureMaterialTaxonomyNormalization();
+    await ensureMaterialBrandCatalog();
     app.listen(PORT, "127.0.0.1", () => {
       console.log(`🚀 API DalcaMetrix activa en http://127.0.0.1:${PORT}`);
       console.log(`📄 Ejemplo CURL Memoria Tecnica (JSON): curl "http://127.0.0.1:${PORT}/api/projects/<PROJECT_ID>/technical-memory"`);

@@ -1,5 +1,29 @@
 # 📊 AVANCES DALCAMETRIX - LOG DE INGENIERÍA
 
+## 📅 Sesión: 9 de Marzo, 2026 - Corrección de Cálculo de Malla en Asignación de Actividades
+
+### ✅ Avances aplicados
+- Se identificó la causa del cálculo inflado en `IMP-002` para `Malla de refuerzo poliester`:
+  - En `templates_insumos`, la fórmula estaba como `ResultadoBase * 1.05`.
+  - Esto duplicaba el impacto del desperdicio en el flujo de cálculo y generaba cantidades muy altas.
+- Se corrigió la configuración de plantilla en BD:
+  - `formulaConsumo` de malla en `IMP-002` actualizada a `ResultadoBase`.
+  - `tipoDependenciaCalculo` mantenido en `POR_RESULTADO_BASE`.
+- Se verificó y ajustó precio unitario en fuente efectiva de costo:
+  - En `Material`, `precioReferencial` estaba en `100`.
+  - En `Suministro` (fuente usada por asignación), estaba en `95`.
+  - Se actualizó `Suministro.precioCompraUSD` a `100` y se refrescó `fechaUpdate`.
+
+### 🔎 Resultado validado
+- Costo unitario en Asignación de actividades: correcto (`100`).
+- Con área de referencia `100 m2`, la malla queda en rango operativo esperado:
+  - cálculo real aproximado `2.1875`
+  - compra discreta redondeada `3`.
+
+### 📌 Notas operativas
+- La fuente de costo usada por UI para insumos de planilla sigue siendo `Suministro` más reciente por `fechaUpdate`.
+- El `precioReferencial` de `Material` actúa como respaldo y referencia, no como primera fuente cuando existe suministro activo.
+
 ## 📅 Sesión: 8 de Marzo, 2026 - Baseline de Git + Checkpoints de Sesión
 
 ### ✅ Avances aplicados

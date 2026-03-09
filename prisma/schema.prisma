@@ -22,6 +22,10 @@ model Material {
   subfamiliaTecnicaId        String?
   rolRecetaSugerido          String? // Ej: BASE, ACTIVADOR, MODIFICADOR
   rolRecetaSugeridoId        String?
+  materialTecnicoId          String?
+  prioridadProveedor         Int?
+  unidadPresentacionId       String?
+  precioReferencial          Float?
   tiposDependenciaPermitidos String? // CSV en mayúsculas (RELACION_INSUMO,RENDIMIENTO_AREA,...)
   dependeDeMaterialBaseId    String? // Para insumos no-BASE: referencia sugerida a un insumo base
   ordenCatalogo              Int     @default(0)
@@ -52,6 +56,8 @@ model Material {
   familiaRef        MaterialFamiliaTecnica?     @relation(fields: [familiaTecnicaId], references: [id])
   subfamiliaRef     MaterialSubfamiliaTecnica?  @relation(fields: [subfamiliaTecnicaId], references: [id])
   rolRecetaRef      MaterialRolReceta?          @relation(fields: [rolRecetaSugeridoId], references: [id])
+  materialTecnicoRef MaterialTecnico?           @relation(fields: [materialTecnicoId], references: [id])
+  unidadPresentacionRef Unidad?                 @relation("MaterialUnidadPresentacion", fields: [unidadPresentacionId], references: [id])
   dependeDeMaterialBase Material? @relation("MaterialBaseDependency", fields: [dependeDeMaterialBaseId], references: [id], onDelete: SetNull)
   materialesDependientes Material[] @relation("MaterialBaseDependency")
 }
@@ -93,6 +99,103 @@ model MaterialRolReceta {
   creadoEn DateTime @default(now())
 
   materiales Material[]
+}
+
+model FuncionTecnica {
+  id          String @id @default(uuid())
+  nombre      String @unique
+  descripcion String?
+  categoria   String?
+  creadoEn    DateTime @default(now())
+
+  materialesTecnicos MaterialTecnico[]
+}
+
+model Unidad {
+  id      String @id @default(uuid())
+  nombre  String @unique
+  simbolo String
+  tipo    String
+  creadoEn DateTime @default(now())
+
+  conversionesOrigen  ConversionUnidad[] @relation("UnidadOrigen")
+  conversionesDestino ConversionUnidad[] @relation("UnidadDestino")
+  materialesTecnicos  MaterialTecnico[]
+  materialesPresentacion Material[]      @relation("MaterialUnidadPresentacion")
+}
+
+model ConversionUnidad {
+  id             String @id @default(uuid())
+  unidadOrigenId String
+  unidadDestinoId String
+  factor         Float
+  offset         Float @default(0)
+  creadoEn       DateTime @default(now())
+
+  unidadOrigen   Unidad @relation("UnidadOrigen", fields: [unidadOrigenId], references: [id])
+  unidadDestino  Unidad @relation("UnidadDestino", fields: [unidadDestinoId], references: [id])
+
+  @@unique([unidadOrigenId, unidadDestinoId])
+}
+
+model MaterialTecnico {
+  id             String @id @default(uuid())
+  code           String? @unique
+  nombre         String @unique
+  nombreGenerico String?
+  categoria      String
+  tipoInsumo     String? // BASE | DEPENDIENTE | CONSUMIBLE | HERRAMIENTA
+  baseQuimica    String? // EPOXICA | CEMENTICIA | ACUOSA | SOLVENTE | OTRO
+  funcionTecnicaId String?
+  unidadBaseId   String?
+  densidad       Float?
+  esKit          Boolean @default(false)
+  descripcion    String?
+  activo         Boolean @default(true)
+  creadoEn       DateTime @default(now())
+
+  funcionTecnica FuncionTecnica? @relation(fields: [funcionTecnicaId], references: [id])
+  unidadBase     Unidad?         @relation(fields: [unidadBaseId], references: [id])
+  productos      Material[]
+
+  dependenciasComoHijo  MaterialDependencia[]   @relation("MaterialDependenciaHijo")
+  dependenciasComoPadre MaterialDependencia[]   @relation("MaterialDependenciaPadre")
+  compatComoA           MaterialCompatibilidad[] @relation("MaterialCompatibilidadA")
+  compatComoB           MaterialCompatibilidad[] @relation("MaterialCompatibilidadB")
+}
+
+model MaterialDependencia {
+  id                    String @id @default(uuid())
+  materialTecnicoId     String
+  materialTecnicoPadreId String
+  fuenteCalculo         String // GEOMETRIA_UDO | INSUMO_PADRE | CONSTANTE
+  ratioMezcla           Float?
+  orden                 Int @default(0)
+  creadoEn              DateTime @default(now())
+
+  materialTecnico      MaterialTecnico @relation("MaterialDependenciaHijo", fields: [materialTecnicoId], references: [id], onDelete: Cascade)
+  materialTecnicoPadre MaterialTecnico @relation("MaterialDependenciaPadre", fields: [materialTecnicoPadreId], references: [id], onDelete: Restrict)
+
+  @@index([materialTecnicoId])
+  @@index([materialTecnicoPadreId])
+  @@unique([materialTecnicoId, materialTecnicoPadreId, fuenteCalculo])
+}
+
+model MaterialCompatibilidad {
+  id                String @id @default(uuid())
+  materialTecnicoAId String
+  materialTecnicoBId String
+  tipo              String // COMPATIBLE | INCOMPATIBLE | CONDICIONAL
+  regla             String?
+  mensaje           String?
+  creadoEn          DateTime @default(now())
+
+  materialTecnicoA  MaterialTecnico @relation("MaterialCompatibilidadA", fields: [materialTecnicoAId], references: [id], onDelete: Cascade)
+  materialTecnicoB  MaterialTecnico @relation("MaterialCompatibilidadB", fields: [materialTecnicoBId], references: [id], onDelete: Cascade)
+
+  @@index([materialTecnicoAId])
+  @@index([materialTecnicoBId])
+  @@unique([materialTecnicoAId, materialTecnicoBId])
 }
 
 model Distribuidor {
