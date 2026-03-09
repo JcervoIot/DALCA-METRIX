@@ -2727,6 +2727,10 @@ function App() {
         setNewProject({ ...nuevosHorarios, diasSeleccionados: nuevosDias });
     };
 
+    const resolveTaskId = (taskLike: any): string =>
+        String(taskLike?.id || taskLike?.tareaId || '')
+            .trim();
+
     const loadInitialData = async () => {
         setLoading(true);
         addLog('Iniciando carga de datos...', 'info');
@@ -2768,7 +2772,45 @@ function App() {
                 }
             });
 
-            setProjects(byKey.projects || []);
+            const freshProjects = Array.isArray(byKey.projects) ? byKey.projects : [];
+            setProjects(freshProjects);
+
+            // Keep selected references synced with the latest server snapshot to avoid ghost tasks.
+            if (selectedProject?.id) {
+                const refreshedProject = freshProjects.find((project: any) => String(project?.id) === String(selectedProject.id));
+
+                if (!refreshedProject) {
+                    setSelectedProject(null);
+                    setSelectedSpaceForManagement(null);
+                    setSelectedSpace(null);
+                    setSelectedTask(null);
+                } else {
+                    setSelectedProject(refreshedProject);
+
+                    if (selectedSpaceForManagement?.id) {
+                        const refreshedSpace = (refreshedProject.espacios || []).find(
+                            (space: any) => String(space?.id) === String(selectedSpaceForManagement.id)
+                        ) || null;
+                        setSelectedSpaceForManagement(refreshedSpace);
+                    }
+
+                    if (selectedSpace?.id) {
+                        const refreshedSpace = (refreshedProject.espacios || []).find(
+                            (space: any) => String(space?.id) === String(selectedSpace.id)
+                        ) || null;
+                        setSelectedSpace(refreshedSpace);
+                    }
+
+                    const currentSelectedTaskId = resolveTaskId(selectedTask);
+                    if (currentSelectedTaskId) {
+                        const refreshedTask = (refreshedProject.espacios || [])
+                            .flatMap((space: any) => (space?.tareas || []))
+                            .find((task: any) => resolveTaskId(task) === currentSelectedTaskId) || null;
+                        setSelectedTask(refreshedTask);
+                    }
+                }
+            }
+
             setMaterials(byKey.materials || []);
             setMaterialBrands(
                 (byKey.materialBrands || [])
@@ -3013,8 +3055,14 @@ function App() {
     };
 
     const handleDeleteTask = async (taskId: string) => {
+        const normalizedTaskId = String(taskId || '').trim();
+        if (!normalizedTaskId) {
+            addLog('No se pudo eliminar actividad: ID inválido.', 'error');
+            return;
+        }
+
         try {
-            const res = await apiFetchWithFallback(`/tasks/${taskId}`, {
+            const res = await apiFetchWithFallback(`/tasks/${normalizedTaskId}`, {
                 method: 'DELETE'
             });
 
@@ -3025,6 +3073,10 @@ function App() {
             } else {
                 const err = await res.json().catch(() => ({}));
                 addLog(err?.error || 'Error al eliminar actividad', 'error');
+                if (res.status === 404) {
+                    addLog('Se detectó una referencia desactualizada. Refrescando listado de actividades...', 'info');
+                    loadInitialData();
+                }
             }
         } catch (err: any) {
             addLog(`Error crítico al eliminar actividad: ${err?.message || err}`, 'error');
@@ -5856,10 +5908,16 @@ function App() {
                                                             <Copy size={14} />
                                                         </button>
                                                         <button
-                                                            onClick={() => {
+                                                            onClick={async () => {
+                                                                const taskId = resolveTaskId(tarea);
+                                                                if (!taskId) {
+                                                                    addLog(`No se pudo identificar la actividad para eliminar: ${tarea.nombre}`, 'error');
+                                                                    return;
+                                                                }
+
                                                                 if (confirm(`¿Estás seguro de que deseas eliminar la actividad "${tarea.nombre}"?`)) {
-                                                                    handleDeleteTask(tarea.id);
                                                                     addLog(`Eliminando actividad: ${tarea.nombre}`, 'error');
+                                                                    await handleDeleteTask(taskId);
                                                                 }
                                                             }}
                                                             className="p-2 text-zinc-500 hover:text-red-500 hover:bg-red-500/10 rounded transition-all"
