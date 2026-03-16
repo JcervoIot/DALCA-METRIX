@@ -10,7 +10,7 @@ Este documento detalla la estructura lógica y técnica del sistema tal como est
 
 El sistema opera en un ciclo cerrado de 5 capas:
 
-`INTERFAZ (React) <--> API (Express) <--> MOTORES (Engine) <--> PRISMA (ORM) <--> DATABASE (SQLite)`
+`INTERFAZ (React) <--> API (Express) <--> MOTORES (Engine) <--> PRISMA (ORM) <--> DATABASE (PostgreSQL)`
 
 1.  **Capa de Usuario (Frontend)**: Captura geometrías (m2, ml) y asigna actividades. Se comunica con la API vía JSON sobre HTTP.
 2.  **Capa de Orquestación (API Server)**: Valida las peticiones y llama a los motores de cálculo antes de persistir la información.
@@ -18,7 +18,7 @@ El sistema opera en un ciclo cerrado de 5 capas:
     *   `bom-calc.ts`: El "cerebro" que cruza áreas con rendimientos Toxement para generar listas de compra. **Actualizado para manejo resiliente de tareas ad-hoc (Null-Safe).**
     *   `cpm-logic.ts`: Calcula fechas de inicio y fin (Ruta Crítica) basándose en dependencias.
 4.  **Capa de Abstracción (Prisma 7)**: Traduce las operaciones de código a lenguaje SQL, asegurando que los datos sigan el esquema predefinido.
-5.  **Capa de Persistencia (LibSQL/SQLite)**: Archivo físico `dev.db` donde reside toda tu ingeniería de obra.
+5.  **Capa de Persistencia (PostgreSQL)**: Conexión vía `DATABASE_URL`. El backend aplica SQL idempotente en arranque (ver `src/server.ts`) para crear/actualizar tablas y columnas cuando es necesario.
 
 ---
 
@@ -67,5 +67,25 @@ He diseñado la base de datos dividida en tres bloques lógicos:
 
 ---
 
+## Control de versiones (recomendado)
+
+Para cambios en documentación y código se sugiere usar ramas temáticas y Pull Requests. Flujo mínimo recomendado:
+
+- Crear rama local:
+
+    `git checkout -b feature/docs/diag-update`
+
+- Añadir y commitear el cambio en `DIAGNOSIS_ARQUITECTURA.md`:
+
+    `git add DIAGNOSIS_ARQUITECTURA.md`
+    `git commit -m "docs: actualizar diagnóstico a PostgreSQL y runtime SQL"`
+
+- Subir la rama y abrir PR:
+
+    `git push -u origin feature/docs/diag-update`
+
+En el Pull Request incluí referencias a `src/server.ts` y `prisma/schema.prisma` para facilitar la revisión del runtime SQL y el esquema Prisma.
+
 *Próxima Fase: Exportación de Informes Técnicos a PDF y visualización de Ruta Crítica (CPM) avanzada.*
+
 *Fin del reporte de arquitectura - Versión 2.1.0*
