@@ -98,8 +98,12 @@ function App() {
     const [showTemplateSupplySelector, setShowTemplateSupplySelector] = useState(false);
     const [templateSupplyDraftId, setTemplateSupplyDraftId] = useState<string>('');
     const [templateSupplyAddTarget, setTemplateSupplyAddTarget] = useState<'BASE' | 'DEPENDIENTE'>('BASE');
+    const [templateSupplyReviewFilter, setTemplateSupplyReviewFilter] = useState<'ALL' | 'MANUAL' | 'SUGERIDO'>('ALL');
+    const [templateSupplyManualMaterialIds, setTemplateSupplyManualMaterialIds] = useState<string[]>([]);
     const [showTemplateToolSelector, setShowTemplateToolSelector] = useState(false);
     const [templateToolDraftId, setTemplateToolDraftId] = useState<string>('');
+    const [showTemplatePersonalSelector, setShowTemplatePersonalSelector] = useState(false);
+    const [templatePersonalDraftId, setTemplatePersonalDraftId] = useState<string>('');
     const [loading, setLoading] = useState(true);
     const [slashMenu, setSlashMenu] = useState<{ active: boolean, x: number, y: number }>({ active: false, x: 0, y: 0 });
 
@@ -154,6 +158,7 @@ function App() {
     const [nivelesTecnicos, setNivelesTecnicos] = useState<string[]>(['MASTER', 'JOURNEYMAN', 'APPRENTICE']);
     const [newStaff, setNewStaff] = useState({
         nombre: '',
+        carnet: '',
         equipo: 'OPERATIVO',
         nivel: 'JOURNEYMAN',
         especialidadId: '',
@@ -309,8 +314,6 @@ function App() {
             return !allowsRelation;
         }
 
-        if (role === 'BASE') return false;
-        if (role) return role !== 'BASE';
         return allowsRelation;
     };
 
@@ -742,7 +745,8 @@ function App() {
                 dependeDeMaterialId?: string,
                 ordenCalculo?: number,
             }[],
-            herramientasMinimas: [] as { equipoId: string, formulaConsumo: string }[]
+            herramientasMinimas: [] as { equipoId: string, formulaConsumo: string }[],
+            personalRequerido: [] as { equipo: string, nivel: string, cantidad: string }[]
         }
     });
 
@@ -770,6 +774,15 @@ function App() {
         name: 'herramientasMinimas'
     });
 
+    const {
+        fields: templatePersonalFields,
+        append: appendTemplatePersonal,
+        remove: removeTemplatePersonal,
+    } = useFieldArray({
+        control: controlActivity,
+        name: 'personalRequerido'
+    });
+
     const arquetipoWatch = watchActivity('arquetipo');
     const watchVariablesJSON = watchActivity('variablesJSON');
     const watchFormulaBase = watchActivity('formulaVolumenBase');
@@ -781,6 +794,7 @@ function App() {
         ordenCalculo?: number,
     }[];
     const watchTemplateTools = watchActivity('herramientasMinimas') as { equipoId: string, formulaConsumo: string }[];
+    const watchTemplatePersonal = watchActivity('personalRequerido') as { equipo: string, nivel: string, cantidad: string }[];
 
     const materialIndexById = useMemo(() => {
         const map = new Map<string, any>();
@@ -866,6 +880,76 @@ function App() {
             return hasParent || relationType === 'RELACION_INSUMO' || relationType === 'RELACION_ESTEQUIOMETRICA';
         });
     }, [templateSuppliesAddedPreview]);
+
+    const getTemplateSupplyTarget = (row: any): 'BASE' | 'DEPENDIENTE' => {
+        const hasParent = String(row?.dependeDeMaterialId || '').trim().length > 0;
+        const relationType = normalizeTipoDependenciaCalculo(row?.tipoDependenciaCalculo);
+        return hasParent || relationType === 'RELACION_INSUMO' || relationType === 'RELACION_ESTEQUIOMETRICA'
+            ? 'DEPENDIENTE'
+            : 'BASE';
+    };
+
+    const getTemplateSupplySuggestion = (row: any) => {
+        const target = getTemplateSupplyTarget(row);
+        return {
+            formulaConsumo: 'ResultadoBase',
+            tipoDependenciaCalculo: target === 'DEPENDIENTE' ? 'RELACION_INSUMO' : 'POR_RESULTADO_BASE',
+            dependeDeMaterialId: target === 'DEPENDIENTE' ? String(templateSupplyBaseRows[0]?.materialId || '') : '',
+        };
+    };
+
+    const markTemplateSupplyManual = (row: any) => {
+        const materialId = String(row?.materialId || '').trim();
+        if (!materialId) return;
+        setTemplateSupplyManualMaterialIds((previous) => (
+            previous.includes(materialId) ? previous : [...previous, materialId]
+        ));
+    };
+
+    const unmarkTemplateSupplyManual = (row: any) => {
+        const materialId = String(row?.materialId || '').trim();
+        if (!materialId) return;
+        setTemplateSupplyManualMaterialIds((previous) => previous.filter((id) => id !== materialId));
+    };
+
+    const handleRemoveTemplateSupplyRow = (row: any) => {
+        unmarkTemplateSupplyManual(row);
+        removeTemplateSupply(row.index);
+    };
+
+    const isTemplateSupplyManual = (row: any): boolean => {
+        const materialId = String(row?.materialId || '').trim();
+        if (!materialId) return false;
+        return templateSupplyManualMaterialIds.includes(materialId);
+    };
+
+    const templateSupplyManualCount = useMemo(
+        () => templateSuppliesAddedPreview.filter((row: any) => isTemplateSupplyManual(row)).length,
+        [templateSuppliesAddedPreview, templateSupplyManualMaterialIds]
+    );
+
+    const templateSupplySuggestedCount = useMemo(
+        () => Math.max(0, templateSuppliesAddedPreview.length - templateSupplyManualCount),
+        [templateSuppliesAddedPreview.length, templateSupplyManualCount]
+    );
+
+    const applyTemplateSupplyFilter = (rows: any[]) => {
+        if (templateSupplyReviewFilter === 'ALL') return rows;
+        if (templateSupplyReviewFilter === 'MANUAL') {
+            return rows.filter((row: any) => isTemplateSupplyManual(row));
+        }
+        return rows.filter((row: any) => !isTemplateSupplyManual(row));
+    };
+
+    const templateSupplyBaseRowsVisible = useMemo(
+        () => applyTemplateSupplyFilter(templateSupplyBaseRows),
+        [templateSupplyBaseRows, templateSupplyReviewFilter, templateSupplyManualMaterialIds]
+    );
+
+    const templateSupplyDependentRowsVisible = useMemo(
+        () => applyTemplateSupplyFilter(templateSupplyDependentRows),
+        [templateSupplyDependentRows, templateSupplyReviewFilter, templateSupplyManualMaterialIds]
+    );
 
     const templateSupplyDefaultParent = useMemo(() => {
         const parentId = String(templateSupplyBaseRows[0]?.materialId || '').trim();
@@ -1418,7 +1502,16 @@ function App() {
                 insumosDinamicos: normalizedTemplateSupplies,
                 variablesJSON: JSON.stringify(data.variablesJSON),
                 rendimientoM2Dia: Number(data.rendimientoM2Dia) || 1,
-                herramientasMinimas
+                herramientasMinimas,
+                personalRequerido: Array.isArray(data.personalRequerido)
+                    ? data.personalRequerido
+                        .map((row: any) => ({
+                            equipo: String(row?.equipo || '').trim().toUpperCase(),
+                            nivel: String(row?.nivel || '').trim().toUpperCase(),
+                            cantidad: Math.max(1, Number(row?.cantidad || 1)),
+                        }))
+                        .filter((row: any) => row.equipo && row.nivel)
+                    : []
             };
 
             const res = await fetch(isEditingTemplate ? `${API_URL}/templates/${editingTemplateId}` : `${API_URL}/templates`, {
@@ -1431,6 +1524,11 @@ function App() {
                 const savedTemplate = await res.json();
 
                 addLog(`Plantilla ${isEditingTemplate ? 'actualizada' : 'creada'} correctamente`, 'success');
+                if (Array.isArray(savedTemplate?.warnings) && savedTemplate.warnings.length > 0) {
+                    savedTemplate.warnings.forEach((warning: string) => {
+                        addLog(`Advertencia de coherencia: ${warning}`, 'warning');
+                    });
+                }
 
                 // Actualizar catálogo local de plantillas sin salir de la pantalla
                 setTemplates(prev => {
@@ -1447,12 +1545,29 @@ function App() {
                 setTemplateToolBatchSelection([]);
                 setShowTemplateSupplySelector(false);
                 setTemplateSupplyDraftId('');
+                setTemplateSupplyManualMaterialIds([]);
                 setShowTemplateToolSelector(false);
                 setTemplateToolDraftId('');
+                setShowTemplatePersonalSelector(false);
+                setTemplatePersonalDraftId('');
                 openTemplateModal(savedTemplate, 'edit');
             } else {
-                const errorData = await res.json();
-                addLog(`Error al ${isEditingTemplate ? 'actualizar' : 'crear'} plantilla: ${errorData.error || 'Respuesta inválida'}`, 'error');
+                const rawError = await res.text();
+                let errorData: any = null;
+                try {
+                    errorData = rawError ? JSON.parse(rawError) : null;
+                } catch {
+                    errorData = null;
+                }
+
+                const mainError = errorData?.error || rawError || 'Respuesta inválida';
+                addLog(`Error al ${isEditingTemplate ? 'actualizar' : 'crear'} plantilla: ${mainError}`, 'error');
+
+                if (Array.isArray(errorData?.details) && errorData.details.length > 0) {
+                    errorData.details.forEach((detail: string) => {
+                        addLog(`Detalle backend: ${detail}`, 'error');
+                    });
+                }
             }
         } catch (err: any) {
             const isNetworkError = err?.message?.includes('Failed to fetch');
@@ -1469,6 +1584,7 @@ function App() {
         setEditingTemplateId(null);
         setTemplateToolCategoryFilter('ALL');
         setTemplateToolBatchSelection([]);
+        setTemplateSupplyManualMaterialIds([]);
         resetActivity();
         setShowActivityModal(true);
     };
@@ -1500,6 +1616,20 @@ function App() {
             }))
             : [];
 
+        const personalRequerido = Array.isArray(template.personalRequerido)
+            ? template.personalRequerido.map((row: any) => ({
+                equipo: String(row?.equipo || row?.personal?.equipo || 'OPERATIVO').toUpperCase(),
+                nivel: String(row?.nivel || row?.personal?.nivel || 'JOURNEYMAN').toUpperCase(),
+                cantidad: String(row?.cantidad ?? 1),
+            }))
+            : Array.isArray(template.personalMinimo)
+                ? template.personalMinimo.map((row: any) => ({
+                    equipo: String(row?.personal?.equipo || 'OPERATIVO').toUpperCase(),
+                    nivel: String(row?.personal?.nivel || 'JOURNEYMAN').toUpperCase(),
+                    cantidad: String(row?.cantidad ?? 1),
+                }))
+                : [];
+
         resetActivity({
             nombre: template.nombre || '',
             descripcion: template.descripcion || '',
@@ -1509,11 +1639,13 @@ function App() {
             formulaVolumenBase: template.formulaVolumenBase || 'Area',
             variablesJSON: variables,
             insumosDinamicos: insumos,
-            herramientasMinimas
+            herramientasMinimas,
+            personalRequerido,
         });
 
         setTemplateToolCategoryFilter('ALL');
         setTemplateToolBatchSelection([]);
+        setTemplateSupplyManualMaterialIds([]);
         setTemplateModalMode(mode);
         setEditingTemplateId(template.id);
         setShowActivityModal(true);
@@ -1525,6 +1657,7 @@ function App() {
         setEditingTemplateId(null);
         setTemplateToolCategoryFilter('ALL');
         setTemplateToolBatchSelection([]);
+        setTemplateSupplyManualMaterialIds([]);
         resetActivity();
     };
 
@@ -1693,16 +1826,33 @@ function App() {
             : false;
 
         if (!hasManualPersonal) {
-            const templatePersonalMinimo = Array.isArray((selectedTemplate as any)?.personalMinimo)
-                ? (selectedTemplate as any).personalMinimo
-                : [];
+            const templatePersonalRequerido = Array.isArray((selectedTemplate as any)?.personalRequerido)
+                ? (selectedTemplate as any).personalRequerido
+                : Array.isArray((selectedTemplate as any)?.personalMinimo)
+                    ? (selectedTemplate as any).personalMinimo.map((row: any) => ({
+                        equipo: row?.personal?.equipo,
+                        nivel: row?.personal?.nivel,
+                        cantidad: row?.cantidad,
+                    }))
+                    : [];
 
-            const personalBase = templatePersonalMinimo
-                .filter((row: any) => row?.personalId)
-                .map((row: any) => ({
-                    personalId: String(row.personalId),
-                    cantidad: String(Math.max(1, Number(row.cantidad || 1))),
-                }));
+            const personalBase = templatePersonalRequerido
+                .map((row: any) => {
+                    const equipo = String(row?.equipo || '').toUpperCase();
+                    const nivel = String(row?.nivel || '').toUpperCase();
+                    const personMatch = personal.find((p: any) =>
+                        String(p?.equipo || '').toUpperCase() === equipo &&
+                        String(p?.nivel || '').toUpperCase() === nivel
+                    );
+
+                    if (!personMatch?.id) return null;
+
+                    return {
+                        personalId: String(personMatch.id),
+                        cantidad: String(Math.max(1, Number(row?.cantidad || 1))),
+                    };
+                })
+                .filter(Boolean);
 
             setTaskValue('personalTempo', personalBase as any, { shouldDirty: true, shouldTouch: true });
         }
@@ -1717,6 +1867,14 @@ function App() {
             .toLowerCase()
             .replace(/[^a-z0-9]+/g, '_')
             .replace(/^_+|_+$/g, '');
+    };
+
+    const parseFormulaNumericInput = (value: any): number => {
+        if (typeof value === 'number') return Number.isFinite(value) ? value : NaN;
+        const normalized = String(value ?? '').trim().replace(',', '.');
+        if (!normalized) return NaN;
+        const parsed = Number(normalized);
+        return Number.isFinite(parsed) ? parsed : NaN;
     };
 
     const hasReferentialAdjustmentInTask = (task: any): boolean => {
@@ -1769,6 +1927,14 @@ function App() {
         });
     }, [variablesTemplate, watchTaskVariables]);
 
+    const watchTaskVariablesSignature = useMemo(() => {
+        try {
+            return JSON.stringify(watchTaskVariables || {});
+        } catch {
+            return '{}';
+        }
+    }, [watchTaskVariables]);
+
     const resolveVariableValue = (
         source: Record<string, any> | undefined,
         variable: { id: string; key: string }
@@ -1799,6 +1965,58 @@ function App() {
         return allowed.includes(normalized) ? normalized : 'M2_UNIDAD';
     };
 
+    const normalizeResultUnitLabel = (value: any): string => {
+        const raw = String(value || '').trim();
+        if (!raw) return '';
+
+        const compact = raw.toUpperCase().replace(/\s+/g, '');
+        const compactAscii = compact.replace(/\u00B2/g, '2').replace(/\u00B3/g, '3');
+        const map: Record<string, string> = {
+            'M2': 'm2',
+            'M3': 'm3',
+            'CM2': 'cm2',
+            'CM3': 'cm3',
+            'MM2': 'mm2',
+            'MM3': 'mm3',
+            'ML': 'ml',
+            'M': 'm',
+            'L': 'L',
+            'LT': 'L',
+            'LTS': 'L',
+            'KG': 'kg',
+            'G': 'g',
+            'UND': 'und',
+            'UNIDAD': 'und',
+            'UNIDADES': 'und',
+            '%': '%',
+        };
+
+        return map[compactAscii] || raw;
+    };
+
+    const taskBaseResultUnit = useMemo(() => {
+        const explicitCandidates = [
+            selectedTemplate?.unidadResultado,
+            selectedTemplate?.unidadBase,
+            selectedTemplate?.unidadMedida,
+            selectedTemplate?.unidad,
+            selectedTemplate?.unidadCalculo,
+            selectedTemplate?.unidadFormulaBase,
+        ];
+
+        for (const candidate of explicitCandidates) {
+            const normalized = normalizeResultUnitLabel(candidate);
+            if (normalized) return normalized;
+        }
+
+        const tipo = normalizeTipoRendimientoValue(selectedTemplate?.tipoRendimiento);
+        if (tipo === 'M3_UNIDAD') return 'm3';
+        if (tipo === 'ML_UNIDAD') return 'ml';
+        if (tipo === 'DOSIS_CEMENTO_PCT') return '%';
+        if (tipo === 'MANUAL') return 'und';
+        return 'm2';
+    }, [selectedTemplate]);
+
     const evaluateFormulaUnsafe = (formula: string, scope: Record<string, number>, fallback = 0): number => {
         const expression = (formula || '').toString().trim();
         if (!expression) return fallback;
@@ -1810,6 +2028,25 @@ function App() {
         } catch {
             return fallback;
         }
+    };
+
+    const applyLegacyBaseAliases = (scope: Record<string, number>) => {
+        const aliases: Array<[string, string]> = [
+            ['esp_min', 'espesor_minimo'],
+            ['espesor_minimo', 'esp_min'],
+            ['esp_max', 'espesor_max'],
+            ['espesor_max', 'esp_max'],
+            ['espesor_min', 'esp_min'],
+            ['espesor_min', 'espesor_minimo'],
+        ];
+
+        aliases.forEach(([target, source]) => {
+            if (Number.isFinite(scope[target])) return;
+            const sourceValue = Number(scope[source]);
+            if (Number.isFinite(sourceValue)) {
+                scope[target] = sourceValue;
+            }
+        });
     };
 
     const selectedSpaceData = useMemo(
@@ -1832,23 +2069,166 @@ function App() {
             ResultadoBase: area,
         };
 
-        const dynamicVars = watchTaskVariables || {};
+        let dynamicVars: Record<string, any> = {};
+        try {
+            dynamicVars = JSON.parse(watchTaskVariablesSignature || '{}');
+        } catch {
+            dynamicVars = watchTaskVariables || {};
+        }
         for (const [key, value] of Object.entries(dynamicVars)) {
-            const numeric = Number(value);
+            const numeric = parseFormulaNumericInput(value);
             if (Number.isFinite(numeric)) {
                 scope[key] = numeric;
                 scope[normalizeVariableKey(key)] = numeric;
             }
         }
 
+        applyLegacyBaseAliases(scope);
+
         return scope;
-    }, [selectedSpaceData, watchTaskVariables]);
+    }, [selectedSpaceData, watchTaskVariablesSignature]);
 
     const taskBaseQuantityForAutoCalc = useMemo(() => {
         const fallbackArea = Number(taskScopeForAutoCalc.Area || 0);
         const formula = (selectedTemplate?.formulaVolumenBase || '').toString();
-        return evaluateFormulaUnsafe(formula, taskScopeForAutoCalc, fallbackArea);
+        const fallback = formula.trim().length > 0 ? 0 : fallbackArea;
+        return evaluateFormulaUnsafe(formula, taskScopeForAutoCalc, fallback);
     }, [selectedTemplate, taskScopeForAutoCalc]);
+
+    const taskBaseFormulaPreview = useMemo(() => {
+        const baseFormula = String(selectedTemplate?.formulaVolumenBase || '').trim();
+        const previewScope: Record<string, number> = { ...taskScopeForAutoCalc };
+        let dynamicVarsFromForm: Record<string, any> = {};
+        try {
+            dynamicVarsFromForm = JSON.parse(watchTaskVariablesSignature || '{}');
+        } catch {
+            dynamicVarsFromForm = watchTaskVariables || {};
+        }
+
+        variablesTemplate.forEach((variable: any) => {
+            const resolved = resolveVariableValue(watchTaskVariables, variable);
+            const resolvedNumber = parseFormulaNumericInput(resolved);
+            if (!Number.isFinite(resolvedNumber)) return;
+
+            previewScope[variable.key] = resolvedNumber;
+            previewScope[variable.id] = resolvedNumber;
+            previewScope[normalizeVariableKey(variable.id)] = resolvedNumber;
+        });
+
+        applyLegacyBaseAliases(previewScope);
+
+        const tokenMatches = baseFormula.match(/[A-Za-z_][A-Za-z0-9_]*/g) || [];
+        const uniqueTokens = Array.from(new Set(tokenMatches));
+        const ignoredTokens = new Set([
+            'Math', 'PI', 'E',
+            'abs', 'sqrt', 'pow', 'round', 'floor', 'ceil', 'min', 'max',
+            'sin', 'cos', 'tan', 'log', 'exp'
+        ]);
+
+        const aliasByToken: Record<string, string[]> = {
+            esp_min: ['espesor_minimo', 'espesor_min'],
+            espesor_minimo: ['esp_min', 'espesor_min'],
+            espesor_min: ['esp_min', 'espesor_minimo'],
+            esp_max: ['espesor_maximo', 'espesor_max'],
+            espesor_maximo: ['esp_max', 'espesor_max'],
+            espesor_max: ['esp_max', 'espesor_maximo'],
+        };
+
+        const getTokenCandidates = (token: string): string[] => {
+            const normalized = normalizeVariableKey(token);
+            const base = [token, normalized];
+            const aliases = [...(aliasByToken[token] || []), ...(aliasByToken[normalized] || [])];
+            const normalizedAliases = aliases.map((item) => normalizeVariableKey(item));
+
+            const semanticTemplateAliases: string[] = [];
+            const wantsEspesorMin = normalized === 'esp_min' || (normalized.includes('espesor') && normalized.includes('min'));
+            const wantsEspesorMax = normalized === 'esp_max' || (normalized.includes('espesor') && normalized.includes('max'));
+
+            if (wantsEspesorMin || wantsEspesorMax) {
+                variablesTemplate.forEach((variable: any) => {
+                    const byId = normalizeVariableKey(variable?.id);
+                    const byKey = normalizeVariableKey(variable?.key);
+                    const target = `${byId} ${byKey}`;
+
+                    if (wantsEspesorMin && target.includes('espesor') && target.includes('min')) {
+                        semanticTemplateAliases.push(variable?.id, variable?.key, byId, byKey);
+                    }
+
+                    if (wantsEspesorMax && target.includes('espesor') && target.includes('max')) {
+                        semanticTemplateAliases.push(variable?.id, variable?.key, byId, byKey);
+                    }
+                });
+            }
+
+            return Array.from(new Set([
+                ...base,
+                ...aliases,
+                ...normalizedAliases,
+                ...semanticTemplateAliases,
+            ].filter(Boolean)));
+        };
+
+        const resolveTokenNumericValue = (token: string): number => {
+            const candidates = getTokenCandidates(token);
+
+            for (const candidate of candidates) {
+                const scoped = parseFormulaNumericInput(previewScope[candidate]);
+                if (Number.isFinite(scoped)) return scoped;
+            }
+
+            for (const candidate of candidates) {
+                const direct = parseFormulaNumericInput(dynamicVarsFromForm[candidate]);
+                if (Number.isFinite(direct)) return direct;
+            }
+
+            for (const [entryKey, entryValue] of Object.entries(dynamicVarsFromForm)) {
+                const normalizedEntry = normalizeVariableKey(entryKey);
+                if (candidates.includes(normalizedEntry)) {
+                    const value = parseFormulaNumericInput(entryValue);
+                    if (Number.isFinite(value)) return value;
+                }
+            }
+
+            return NaN;
+        };
+
+        const replaceToken = (formulaText: string, token: string, replacement: string) => {
+            const escapedToken = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const re = new RegExp(`\\b${escapedToken}\\b`, 'g');
+            return formulaText.replace(re, replacement);
+        };
+
+        const formatNumberForFormula = (value: number) => {
+            const fixed = value.toFixed(4);
+            return fixed.replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');
+        };
+
+        const substitutedFormula = uniqueTokens.reduce((acc, token) => {
+            const tokenValue = resolveTokenNumericValue(token);
+            if (!Number.isFinite(tokenValue)) return acc;
+
+            previewScope[token] = tokenValue;
+            previewScope[normalizeVariableKey(token)] = tokenValue;
+
+            return replaceToken(acc, token, formatNumberForFormula(tokenValue));
+        }, baseFormula || 'Area');
+
+        const unresolvedRequiredVars = uniqueTokens
+            .filter((token) => !ignoredTokens.has(token))
+            .filter((token) => !Number.isFinite(resolveTokenNumericValue(token)));
+
+        const hasUnresolved = unresolvedRequiredVars.length > 0;
+        const computedResult = hasUnresolved
+            ? null
+            : evaluateFormulaUnsafe(baseFormula || 'Area', previewScope, 0);
+
+        return {
+            baseFormula: baseFormula || 'Area',
+            substitutedFormula,
+            computedResult,
+            unresolvedRequiredVars,
+        };
+    }, [selectedTemplate, variablesTemplate, watchTaskVariablesSignature, taskScopeForAutoCalc]);
 
     const templateToolFormulaPreview = useMemo(() => {
         const sampleScope: Record<string, number> = {
@@ -1961,11 +2341,16 @@ function App() {
         nombre: string;
         unidad: string;
         isDiscreteUnit: boolean;
+        cantidadTeorica: number;
+        desperdicioPct: number;
         cantidadReal: number;
         precioUnitario: number;
         subtotal: number;
         rendimientoTeorico: number;
         tipoRendimiento: string;
+        formulaCalculo: string;
+        formulaSustituida: string;
+        variablesCalculo: Array<{ token: string; valor: number; origen: string }>;
     };
 
     const [templateInsumoOverrides, setTemplateInsumoOverrides] = useState<
@@ -2107,6 +2492,85 @@ function App() {
             };
         }
 
+        let dynamicVarsFromForm: Record<string, any> = {};
+        try {
+            dynamicVarsFromForm = JSON.parse(watchTaskVariablesSignature || '{}');
+        } catch {
+            dynamicVarsFromForm = watchTaskVariables || {};
+        }
+
+        const tokenRegex = /[A-Za-z_][A-Za-z0-9_]*/g;
+        const getFormulaTokens = (formulaText: string): string[] => {
+            const matches = (formulaText || '').match(tokenRegex) || [];
+            return Array.from(new Set(matches));
+        };
+
+        const replaceToken = (formulaText: string, token: string, replacement: string): string => {
+            const escapedToken = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const re = new RegExp(`\\b${escapedToken}\\b`, 'g');
+            return formulaText.replace(re, replacement);
+        };
+
+        const formatNumberForFormula = (value: number): string => {
+            const fixed = value.toFixed(4);
+            return fixed.replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');
+        };
+
+        const resolveTokenOrigin = (token: string): string => {
+            const normalizedToken = normalizeVariableKey(token);
+            const isTemplateVar = variablesTemplate.some((variable) => (
+                variable.key === normalizedToken || normalizeVariableKey(variable.id) === normalizedToken
+            ));
+
+            if (['area', 'perimetro', 'largo', 'ancho'].includes(normalizedToken)) return 'Espacio';
+            if (['resultadobase', 'volumen'].includes(normalizedToken)) return 'Formula base';
+            if (isTemplateVar) return 'Variable requerida';
+
+            const maybeDynamic = resolveVariableValue(dynamicVarsFromForm, {
+                id: token,
+                key: normalizedToken,
+            });
+            if (Number.isFinite(parseFormulaNumericInput(maybeDynamic))) return 'Variable requerida';
+
+            if (
+                normalizedToken.includes('cemento') ||
+                normalizedToken.startsWith('mat_') ||
+                normalizedToken.endsWith('_qty') ||
+                normalizedToken.endsWith('_theo') ||
+                normalizedToken.endsWith('qty') ||
+                normalizedToken.endsWith('theo')
+            ) {
+                return 'Insumo previo';
+            }
+
+            return 'Scope calculado';
+        };
+
+        const buildFormulaTrace = (
+            formulaText: string,
+            scope: Record<string, number>
+        ): {
+            formulaSustituida: string;
+            variablesCalculo: Array<{ token: string; valor: number; origen: string }>;
+        } => {
+            const tokens = getFormulaTokens(formulaText);
+            const variablesCalculo: Array<{ token: string; valor: number; origen: string }> = [];
+            const formulaSustituida = tokens.reduce((acc, token) => {
+                const value = Number(scope[token]);
+                if (!Number.isFinite(value)) return acc;
+
+                variablesCalculo.push({
+                    token,
+                    valor: value,
+                    origen: resolveTokenOrigin(token),
+                });
+
+                return replaceToken(acc, token, formatNumberForFormula(value));
+            }, formulaText || 'ResultadoBase');
+
+            return { formulaSustituida, variablesCalculo };
+        };
+
         const formulaScope: Record<string, number> = {
             ...taskScopeForAutoCalc,
             ResultadoBase: toSafeNumber(taskBaseQuantityForAutoCalc, 0),
@@ -2150,6 +2614,29 @@ function App() {
             const precioUnitario = getLatestMaterialPrice(insumo?.materialId || material?.id);
             const subtotal = cantidadReal * precioUnitario;
 
+            const genericFormulaByTipo = (() => {
+                const tipo = normalizeTipoRendimientoValue(material?.tipoRendimiento);
+                if (tipo === 'DOSIS_CEMENTO_PCT') return 'CementoKg * (RendimientoTeorico / 100)';
+                if (tipo === 'M3_UNIDAD') return 'Volumen / RendimientoTeorico';
+                if (tipo === 'MANUAL') return 'CantidadManual';
+                if (tipo === 'ML_UNIDAD') return 'ResultadoBase / RendimientoTeorico';
+                return 'ResultadoBase / RendimientoTeorico';
+            })();
+
+            const formulaCalculo = hasGenericFormula ? genericFormulaByTipo : formula;
+            const effectiveTraceFormula = hasGenericFormula
+                ? `${formulaCalculo} * (1 + DesperdicioPct)`
+                : formulaCalculo;
+
+            const traceScope: Record<string, number> = {
+                ...formulaScope,
+                RendimientoTeorico: toSafeNumber(material?.rendimientoTeorico, 0),
+                DesperdicioPct: desperdicioPct,
+                Desperdicio: desperdicioPct,
+            };
+
+            const { formulaSustituida, variablesCalculo } = buildFormulaTrace(effectiveTraceFormula, traceScope);
+
             registerMaterialInScope(
                 formulaScope,
                 {
@@ -2167,11 +2654,16 @@ function App() {
                 nombre: material?.nombre || 'Material',
                 unidad: unidadComercial,
                 isDiscreteUnit,
+                cantidadTeorica,
+                desperdicioPct,
                 cantidadReal,
                 precioUnitario,
                 subtotal,
                 rendimientoTeorico: toSafeNumber(material?.rendimientoTeorico, 0),
                 tipoRendimiento: normalizeTipoRendimientoValue(material?.tipoRendimiento),
+                formulaCalculo: effectiveTraceFormula,
+                formulaSustituida,
+                variablesCalculo,
             });
         });
 
@@ -2181,7 +2673,7 @@ function App() {
             rows,
             totalProductosPlanilla,
         };
-    }, [selectedTemplate, taskScopeForAutoCalc, taskBaseQuantityForAutoCalc, materials]);
+    }, [selectedTemplate, taskScopeForAutoCalc, taskBaseQuantityForAutoCalc, materials, variablesTemplate, watchTaskVariablesSignature]);
 
     const manualCostPreview = useMemo(() => {
         const duracion = Math.max(1, toSafeNumber(watchTask('duracionDias'), 1));
@@ -2754,8 +3246,43 @@ function App() {
                 { key: 'especialidades', path: '/especialidades' },
             ] as const;
 
+            const currentByKey: Record<string, any[]> = {
+                projects,
+                materials,
+                materialBrands,
+                materialCategories: categories,
+                materialFamilies: materialFamiliesMaster,
+                materialSubfamilies: materialSubfamiliesMaster,
+                materialRoles: materialRolesMaster,
+                materialTechCatalog,
+                equipment,
+                templates,
+                personal,
+                distribuidores,
+                especialidades,
+            };
+
+            const criticalKeys = new Set(['projects', 'materials', 'templates', 'personal']);
+
+            const fetchWithRetry = async (path: string, attempts = 3) => {
+                let lastError: any = null;
+
+                for (let tryIndex = 0; tryIndex < attempts; tryIndex += 1) {
+                    try {
+                        return await apiFetchJson(path);
+                    } catch (error: any) {
+                        lastError = error;
+                        if (tryIndex < attempts - 1) {
+                            await new Promise((resolve) => setTimeout(resolve, 300 * (tryIndex + 1)));
+                        }
+                    }
+                }
+
+                throw lastError || new Error(`No se pudo cargar ${path}`);
+            };
+
             const settled = await Promise.allSettled(
-                loaders.map((item) => apiFetchJson(item.path))
+                loaders.map((item) => fetchWithRetry(item.path))
             );
 
             const byKey: Record<string, any[]> = {};
@@ -2767,8 +3294,14 @@ function App() {
                     byKey[key] = Array.isArray(result.value) ? result.value : [];
                 } else {
                     failures += 1;
-                    byKey[key] = [];
-                    addLog(`Advertencia: no se pudo cargar ${key}`, 'error');
+                    const preserved = Array.isArray(currentByKey[key]) ? currentByKey[key] : [];
+                    if (criticalKeys.has(key) && preserved.length > 0) {
+                        byKey[key] = preserved;
+                        addLog(`Advertencia: no se pudo cargar ${key}; se mantienen ${preserved.length} registros en memoria`, 'info');
+                    } else {
+                        byKey[key] = [];
+                        addLog(`Advertencia: no se pudo cargar ${key}`, 'error');
+                    }
                 }
             });
 
@@ -2829,6 +3362,15 @@ function App() {
             setEquipment(byKey.equipment || []);
             setTemplates(byKey.templates || []);
             setPersonal(byKey.personal || []);
+            const personalRows = Array.isArray(byKey.personal) ? byKey.personal : [];
+            const equiposFromPersonal = Array.from(new Set(personalRows.map((p: any) => String(p?.equipo || '').trim().toUpperCase()).filter((v: string) => !!v)));
+            const nivelesFromPersonal = Array.from(new Set(personalRows.map((p: any) => String(p?.nivel || '').trim().toUpperCase()).filter((v: string) => !!v)));
+            if (equiposFromPersonal.length > 0) {
+                setEquiposTrabajo((previous) => Array.from(new Set([...previous, ...equiposFromPersonal])));
+            }
+            if (nivelesFromPersonal.length > 0) {
+                setNivelesTecnicos((previous) => Array.from(new Set([...previous, ...nivelesFromPersonal])));
+            }
             setDistribuidores(byKey.distribuidores || []);
             setEspecialidades(byKey.especialidades || []);
 
@@ -3333,6 +3875,7 @@ function App() {
                 setShowStaffModal(false);
                 setNewStaff({
                     nombre: '',
+                    carnet: '',
                     equipo: 'OPERATIVO',
                     nivel: 'JOURNEYMAN',
                     especialidadId: '',
@@ -3342,9 +3885,12 @@ function App() {
                 });
                 const pers = await fetch(`${API_URL}/personal`).then(r => r.json());
                 setPersonal(pers);
+            } else {
+                const err = await res.json().catch(() => ({}));
+                addLog(err?.error || 'No se pudo registrar personal', 'error');
             }
-        } catch (err) {
-            addLog('Error al registrar personal', 'error');
+        } catch (err: any) {
+            addLog(`Error al registrar personal: ${err?.message || err}`, 'error');
         }
     };
 
@@ -5461,70 +6007,58 @@ function App() {
                                 </div>
                                 <button onClick={() => setShowStaffModal(true)} className="btn-dalca bg-dalca-red text-[10px]">Registrar Especialista</button>
                             </div>
-                            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+                            <div className="grid grid-cols-1 gap-2">
                                 {personal.map((p: any) => (
-                                    <div key={p.id} className="dalca-card p-8 bg-dalca-gray-dark border-white/5 hover:border-dalca-red transition-all group overflow-hidden relative">
-                                        <div className={`absolute top-0 right-0 px-3 py-1 text-[8px] font-black uppercase ${p.disponible ? 'bg-emerald-500' : 'bg-red-500'}`}>
-                                            {p.disponible ? 'Disponible' : 'Ocupado'}
-                                        </div>
-                                        <div className="flex items-center gap-4 mb-6">
-                                            <div className="w-16 h-16 bg-zinc-900 rounded-full flex items-center justify-center font-black text-2xl italic border-2 border-white/5 group-hover:border-dalca-red/50 transition-all">
+                                    <div key={p.id} className="dalca-card p-3 bg-dalca-gray-dark/50 border border-white/5 hover:border-dalca-red/30 transition-all group overflow-hidden">
+                                        <div className="flex items-center gap-3">
+                                            <div className="w-9 h-9 bg-zinc-900 rounded-full flex items-center justify-center font-black text-sm italic border border-white/10 group-hover:border-dalca-red/40 transition-all shrink-0">
                                                 {p.nombre.charAt(0)}
                                             </div>
-                                            <div>
-                                                <h4 className="text-xl font-black font-heading uppercase italic leading-none">{p.nombre}</h4>
-                                                <p className="text-[10px] text-dalca-red font-bold uppercase tracking-widest mt-1">
-                                                    {p.especialidad?.nombre || 'Generalista'} • {p.nivel}
-                                                </p>
-                                            </div>
-                                        </div>
-                                        <div className="space-y-4">
-                                            <div className="grid grid-cols-2 gap-4">
-                                                <div className="bg-black/30 p-3 border border-white/5">
-                                                    <span className="text-[8px] font-black text-zinc-500 uppercase block mb-1">Equipo</span>
-                                                    <span className={`text-[10px] font-bold uppercase ${p.equipo === 'GESTION' ? 'text-blue-400' : p.equipo === 'SUPERVISION' ? 'text-amber-400' : 'text-zinc-300'}`}>
-                                                        {p.equipo}
+                                            <div className="flex-1 min-w-0">
+                                                <div className="flex flex-wrap items-center gap-2 min-w-0 leading-none">
+                                                    <h4 className="text-sm font-black font-heading uppercase italic truncate">{p.nombre}</h4>
+                                                    <span className={`text-[8px] font-black uppercase px-1.5 py-0.5 ${p.disponible ? 'bg-emerald-500 text-black' : 'bg-red-500 text-white'}`}>
+                                                        {p.disponible ? 'Disponible' : 'Ocupado'}
                                                     </span>
+                                                    <span className="text-[9px] font-black uppercase text-dalca-red bg-dalca-red/10 px-1.5 py-0.5 border border-dalca-red/20">
+                                                        {p.carnet || 'DCS-SIN-ID'}
+                                                    </span>
+                                                    <span className="text-[9px] font-bold uppercase text-zinc-400">{p.equipo} / {p.nivel}</span>
                                                 </div>
-                                                <div className="bg-black/30 p-3 border border-white/5">
-                                                    <span className="text-[8px] font-black text-zinc-500 uppercase block mb-1">Evaluación</span>
-                                                    <div className="flex gap-1">
-                                                        {[...Array(5)].map((_, i) => (
-                                                            <div key={i} className={`w-2 h-2 rounded-full ${i < Math.floor(p.puntuacion) ? 'bg-dalca-red' : 'bg-zinc-800'}`}></div>
-                                                        ))}
-                                                    </div>
+                                                <div className="flex flex-wrap items-center gap-2 mt-1 text-[9px] text-zinc-400 leading-none">
+                                                    <span className="uppercase font-bold text-dalca-red">{p.especialidad?.nombre || 'Generalista'}</span>
+                                                    <span className="text-zinc-600">•</span>
+                                                    <span className="uppercase">{p.certificacion || 'Sin certificación'}</span>
+                                                    <span className="text-zinc-600">•</span>
+                                                    <span className="font-black text-white">${Number(p.costoDia || 0).toFixed(2)} /SEM</span>
                                                 </div>
                                             </div>
-                                            <div className="flex justify-between items-center">
-                                                <span className="text-[9px] font-black text-zinc-500 uppercase italic">Certificación</span>
-                                                <span className="text-[9px] font-bold text-white uppercase">{p.certificacion || 'N/A'}</span>
-                                            </div>
-                                            <div className="border-t border-white/5 pt-4 flex justify-between items-end">
-                                                <div>
-                                                    <p className="text-[9px] font-black text-zinc-500 uppercase italic">Costo Semanal (6D)</p>
-                                                    <p className="text-xl font-black text-white">${p.costoDia.toFixed(2)}<span className="text-[10px] text-zinc-600 font-bold"> /SEM</span></p>
-                                                </div>
-                                                <div className="flex gap-2">
-                                                    <button
-                                                        onClick={() => {
-                                                            setNewStaff({
-                                                                nombre: p.nombre,
-                                                                equipo: p.equipo,
-                                                                nivel: p.nivel,
-                                                                especialidadId: p.especialidadId || '',
-                                                                certificacion: p.certificacion || '',
-                                                                puntuacion: p.puntuacion.toString(),
-                                                                costoDia: p.costoDia.toString()
-                                                            });
-                                                            setShowStaffModal(true);
-                                                            addLog(`Editando especialista: ${p.nombre}`, 'info');
-                                                        }}
-                                                        className="p-2 bg-zinc-900 group-hover:bg-dalca-red group-hover:text-black transition-all"
-                                                        title="Editar especialista"
-                                                    >
-                                                        <Edit3 size={14} />
-                                                    </button>
-                                                    <button className="p-2 bg-zinc-900 group-hover:bg-dalca-red group-hover:text-black transition-all"><History size={14} /></button>
+                                            <div className="flex items-center gap-1 shrink-0">
+                                                <button
+                                                    onClick={() => {
+                                                        setNewStaff({
+                                                            nombre: p.nombre,
+                                                            carnet: p.carnet || '',
+                                                            equipo: p.equipo,
+                                                            nivel: p.nivel,
+                                                            especialidadId: p.especialidadId || '',
+                                                            certificacion: p.certificacion || '',
+                                                            puntuacion: p.puntuacion.toString(),
+                                                            costoDia: p.costoDia.toString()
+                                                        });
+                                                        setShowStaffModal(true);
+                                                        addLog(`Editando especialista: ${p.nombre}`, 'info');
+                                                    }}
+                                                    className="p-1 text-zinc-500 hover:text-white hover:bg-white/5 rounded transition-all"
+                                                    title="Editar especialista"
+                                                >
+                                                    <Edit3 size={10} />
+                                                </button>
+                                                <button className="p-1 text-zinc-500 hover:text-white hover:bg-white/5 rounded transition-all" title="Historial de especialista"><History size={10} /></button>
+                                                <div className="flex gap-0.5 ml-1" title={`Evaluación: ${Math.floor(Number(p.puntuacion || 0))}/5`}>
+                                                    {[...Array(5)].map((_, i) => (
+                                                        <div key={i} className={`w-1.5 h-1.5 rounded-full ${i < Math.floor(Number(p.puntuacion || 0)) ? 'bg-dalca-red' : 'bg-zinc-700'}`}></div>
+                                                    ))}
                                                 </div>
                                             </div>
                                         </div>
@@ -5637,10 +6171,10 @@ function App() {
                                         <Target size={20} className="text-white" />
                                     </div>
                                     <div>
-                                        <h2 className="text-3xl font-black font-heading italic uppercase cursor-help">
+                                        <h2 className="text-4xl md:text-5xl font-black font-heading italic uppercase tracking-wide cursor-help">
                                             CONSTRUCTOR DE <span className="text-dalca-red">SISTEMAS</span>
                                         </h2>
-                                        <p className="text-sm text-zinc-600 font-bold uppercase tracking-wider mt-1">Gestion centralizada del catalogo tecnico para construir sistemas.</p>
+                                        <p className="text-base text-zinc-300 font-semibold tracking-wide mt-2">Gestion centralizada del catalogo tecnico para construir sistemas.</p>
                                     </div>
                                 </div>
                                 <div className="flex gap-3">
@@ -5657,8 +6191,8 @@ function App() {
                             <div className="grid grid-cols-12 gap-8">
                                 <div className="col-span-12">
                                     <div className="bg-zinc-900/20 p-8 border border-white/5 rounded-sm">
-                                        <div className="flex justify-between items-center mb-4">
-                                            <h3 className="text-xl font-black font-heading italic uppercase">
+                                        <div className="flex justify-between items-center mb-5">
+                                            <h3 className="text-2xl font-black font-heading uppercase tracking-wide text-zinc-100">
                                                 Constructor de Sistemas
                                             </h3>
                                         </div>
@@ -5669,13 +6203,13 @@ function App() {
                                                 <div key={template.id} className="dalca-card p-3 bg-dalca-gray-dark/40 border border-white/5 hover:border-dalca-red transition-all group">
                                                     <div className="flex justify-between items-start gap-3">
                                                         <div className="flex-1">
-                                                            <div className="mb-1.5">
-                                                                <h4 className="text-sm font-black font-heading uppercase italic leading-tight text-zinc-100">{template.nombre || 'Sin nombre'}</h4>
+                                                            <div className="mb-2">
+                                                                <h4 className="text-base md:text-lg font-black font-heading uppercase leading-tight text-zinc-100">{template.nombre || 'Sin nombre'}</h4>
                                                             </div>
-                                                            <p className="text-sm leading-snug break-words">
-                                                                <span className="text-zinc-200">{template.descripcion || 'Sin descripción técnica registrada'}</span>
+                                                            <p className="text-[13px] md:text-sm leading-relaxed break-words">
+                                                                <span className="text-zinc-300">{template.descripcion || 'Sin descripción técnica registrada'}</span>
                                                                 <span className="text-zinc-500 px-2">|</span>
-                                                                <span className="text-dalca-red font-mono">Fórmula base: {template.formulaVolumenBase || 'No definida'}</span>
+                                                                <span className="text-dalca-red font-mono font-semibold">Fórmula base: {template.formulaVolumenBase || 'No definida'}</span>
                                                             </p>
                                                         </div>
                                                         <div className="flex gap-2">
@@ -5709,9 +6243,9 @@ function App() {
                                                 </div>
                                             ))}
                                             {templates.length === 0 && (
-                                                <div className="text-center text-zinc-600 font-black uppercase italic p-20 border border-dashed border-white/5 opacity-50">
+                                                <div className="text-center text-zinc-500 font-black uppercase italic p-20 border border-dashed border-white/5 opacity-70">
                                                     <Target className="w-12 h-12 mx-auto mb-4 text-zinc-700" />
-                                                    <p className="mb-4">No hay sistemas registrados</p>
+                                                    <p className="mb-4 text-sm">No hay sistemas registrados</p>
                                                     <button
                                                         onClick={openCreateTemplateModal}
                                                         className="btn-dalca bg-dalca-red px-6 py-2 text-sm"
@@ -7073,6 +7607,36 @@ function App() {
                             )}
 
                             {selectedTemplate && (
+                                <div className="bg-cyan-500/5 border border-cyan-500/20 p-4 rounded-sm space-y-3">
+                                    <h4 className="text-[14px] font-black text-cyan-300 uppercase tracking-widest flex items-center gap-2">
+                                        <Calculator size={14} /> Cálculo de Área con Fórmula Base
+                                    </h4>
+
+                                    <p className="text-[13px] text-zinc-200">
+                                        Fórmula original: <span className="font-mono text-cyan-200">{taskBaseFormulaPreview.baseFormula}</span>
+                                    </p>
+
+                                    <p className="text-[13px] text-zinc-200">
+                                        Fórmula sustituida: <span className="font-mono text-emerald-300">{taskBaseFormulaPreview.substitutedFormula}</span>
+                                    </p>
+
+                                    <p className="text-[12px] text-zinc-300">
+                                        Unidad del resultado base: <span className="font-mono text-cyan-200">{taskBaseResultUnit}</span>
+                                    </p>
+
+                                    <p className="text-[14px] text-zinc-100 font-bold">
+                                        Resultado base (área/volumen calculado): <span className="font-mono text-cyan-300">{taskBaseFormulaPreview.computedResult === null ? 'Pendiente completar variables' : `${Number(taskBaseFormulaPreview.computedResult || 0).toFixed(4)} ${taskBaseResultUnit}`}</span>
+                                    </p>
+
+                                    {taskBaseFormulaPreview.unresolvedRequiredVars.length > 0 && (
+                                        <p className="text-[11px] text-amber-300">
+                                            Variables faltantes para resolver fórmula: {taskBaseFormulaPreview.unresolvedRequiredVars.join(', ')}
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+
+                            {selectedTemplate && (
                                 <div className="bg-emerald-500/5 border border-emerald-500/20 p-4 rounded-sm space-y-3">
                                     <h4 className="text-[12px] font-black text-emerald-300 uppercase tracking-widest flex items-center gap-2">
                                         <Calculator size={14} /> Cálculo Automático de Insumos de la Planilla
@@ -7083,7 +7647,7 @@ function App() {
                                     </p>
 
                                     <p className="text-[12px] text-zinc-200">
-                                        Resultado base actual: <span className="font-mono text-emerald-300">{economicSummaryReferencial.resultadoBase.toFixed(2)}</span>
+                                        Resultado base actual: <span className="font-mono text-emerald-300">{economicSummaryReferencial.resultadoBase.toFixed(2)} {taskBaseResultUnit}</span>
                                     </p>
 
                                     {templateInsumoCostPreview.rows.length === 0 ? (
@@ -7205,6 +7769,26 @@ function App() {
                                                             Total: ${row.subtotal.toFixed(2)}
                                                         </div>
                                                     </div>
+
+                                                    <div className="text-[10px] bg-zinc-900/60 border border-white/10 rounded-sm p-2 space-y-1">
+                                                        <p className="text-zinc-300">
+                                                            Cálculo cantidad: <span className="font-mono text-cyan-300">{row.formulaSustituida}</span>
+                                                        </p>
+                                                        <p className="text-zinc-400">
+                                                            Cantidad teórica: <span className="font-mono text-emerald-300">{toSafeNumber(row.cantidadTeorica, 0).toFixed(4)}</span> | Desperdicio: <span className="font-mono text-amber-300">{(toSafeNumber(row.desperdicioPct, 0) * 100).toFixed(2)}%</span>
+                                                        </p>
+                                                        {row.variablesCalculo.length > 0 ? (
+                                                            <div className="flex flex-wrap gap-1">
+                                                                {row.variablesCalculo.map((variable) => (
+                                                                    <span key={`${row.id}-${variable.token}`} className="px-2 py-0.5 rounded bg-black/40 border border-white/10 text-[10px] text-zinc-300">
+                                                                        <span className="text-cyan-300 font-mono">{variable.token}</span>=<span className="text-emerald-300 font-mono">{toSafeNumber(variable.valor, 0).toFixed(4)}</span> <span className="text-zinc-500">[{variable.origen}]</span>
+                                                                    </span>
+                                                                ))}
+                                                            </div>
+                                                        ) : (
+                                                            <p className="text-zinc-500 italic">Sin variables trazables para esta fórmula.</p>
+                                                        )}
+                                                    </div>
                                                 </div>
                                             )})}
                                         </div>
@@ -7225,17 +7809,16 @@ function App() {
                                 </div>
                                 <p className="text-[9px] text-zinc-500 italic">Material: deja cantidad en 0 para cálculo automático por rendimiento (m²/unidad).</p>
 
-                                {taskResourceFields.length === 0 && (
+                                {taskResourceFields.filter((_, index) => (watchTaskResources?.[index]?.tipo || 'material') === 'material').length === 0 && (
                                     <p className="text-[9px] text-zinc-500 italic">No hay insumos asignados aún.</p>
                                 )}
 
                                 <div className="space-y-2 min-w-0">
                                     {taskResourceFields.map((field, index) => {
                                         const currentType = watchTaskResources?.[index]?.tipo || 'material';
-                                        const options = currentType === 'equipo' ? equipment : materials;
-                                        const selectedMaterial = currentType === 'material'
-                                            ? materials.find((material: any) => material.id === watchTaskResources?.[index]?.recursoId)
-                                            : null;
+                                        if (currentType !== 'material') return null;
+
+                                        const selectedMaterial = materials.find((material: any) => material.id === watchTaskResources?.[index]?.recursoId);
                                         const inputQuantity = Number(watchTaskResources?.[index]?.cantidad || 0);
                                         const autoQuantityResult = selectedMaterial && inputQuantity <= 0
                                             ? getAutoMaterialQuantity(selectedMaterial)
@@ -7254,32 +7837,21 @@ function App() {
                                             selectedTipo === 'DOSIS_CEMENTO_PCT' ? 'bg-amber-500/10 text-amber-300 border-amber-500/30' :
                                                 selectedTipo === 'MANUAL' ? 'bg-zinc-500/10 text-zinc-300 border-zinc-500/30' :
                                                     'bg-dalca-red/10 text-dalca-red border-dalca-red/30';
+
                                         return (
                                             <div key={field.id} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center bg-black/30 border border-white/10 p-3 min-w-0">
-                                                <select
-                                                    {...registerTask(`recursosTempo.${index}.tipo` as const)}
-                                                    className="md:col-span-3 w-full min-w-0 bg-dalca-black border border-white/20 p-2 text-xs font-bold outline-none"
-                                                >
-                                                    <option value="material">Material</option>
-                                                    <option value="equipo">Herramienta/Equipo</option>
-                                                </select>
+                                                <input type="hidden" {...registerTask(`recursosTempo.${index}.tipo` as const)} value="material" />
 
                                                 <select
                                                     {...registerTask(`recursosTempo.${index}.recursoId` as const)}
-                                                    className="md:col-span-6 w-full min-w-0 bg-dalca-black border border-white/20 p-2 text-xs font-bold outline-none"
+                                                    className="md:col-span-9 w-full min-w-0 bg-dalca-black border border-white/20 p-2 text-xs font-bold outline-none"
                                                     required
                                                 >
-                                                    <option value="">Seleccionar...</option>
-                                                    {options.map((item: any) => (
+                                                    <option value="">Seleccionar insumo...</option>
+                                                    {materials.map((item: any) => (
                                                         <option key={item.id} value={item.id}>{item.nombre}</option>
                                                     ))}
                                                 </select>
-
-                                                {selectedMaterial && (
-                                                    <span className={`md:col-span-6 inline-flex w-fit max-w-full items-center px-2 py-1 border text-[9px] font-black uppercase break-words ${selectedTipoClass}`}>
-                                                        {selectedTipoLabel}
-                                                    </span>
-                                                )}
 
                                                 <input
                                                     type="number"
@@ -7287,8 +7859,7 @@ function App() {
                                                     step="0.01"
                                                     {...registerTask(`recursosTempo.${index}.cantidad` as const)}
                                                     className="md:col-span-2 w-full min-w-0 bg-dalca-black border border-white/20 p-2 text-xs font-bold outline-none"
-                                                    placeholder={currentType === 'material' ? '0=Auto' : 'Cant.'}
-                                                    required={currentType !== 'material'}
+                                                    placeholder="0=Auto"
                                                 />
 
                                                 <button
@@ -7298,6 +7869,12 @@ function App() {
                                                 >
                                                     <Trash2 size={12} />
                                                 </button>
+
+                                                {selectedMaterial && (
+                                                    <span className={`md:col-span-12 inline-flex w-fit max-w-full items-center px-2 py-1 border text-[9px] font-black uppercase break-words ${selectedTipoClass}`}>
+                                                        {selectedTipoLabel}
+                                                    </span>
+                                                )}
 
                                                 {selectedMaterial && (
                                                     <div className="md:col-span-12 text-[9px] text-zinc-500 break-words">
@@ -7316,6 +7893,65 @@ function App() {
                                                         Auto-cálculo pendiente: {autoQuantityResult.note}
                                                     </div>
                                                 )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+
+                            <div className="bg-zinc-900/50 border border-white/10 p-4 rounded-sm space-y-4 min-w-0">
+                                <div className="flex flex-wrap justify-between items-center gap-2 min-w-0">
+                                    <h4 className="text-[10px] font-black text-dalca-red uppercase tracking-widest">Herramientas / Equipos asignados</h4>
+                                    <button
+                                        type="button"
+                                        onClick={() => appendTaskResource({ tipo: 'equipo', recursoId: '', cantidad: '1' })}
+                                        className="text-[9px] font-black text-dalca-red uppercase hover:underline flex items-center gap-1"
+                                    >
+                                        <Plus size={10} /> Añadir herramienta
+                                    </button>
+                                </div>
+
+                                {taskResourceFields.filter((_, index) => (watchTaskResources?.[index]?.tipo || 'material') === 'equipo').length === 0 && (
+                                    <p className="text-[9px] text-zinc-500 italic">No hay herramientas/equipos asignados aún.</p>
+                                )}
+
+                                <div className="space-y-2 min-w-0">
+                                    {taskResourceFields.map((field, index) => {
+                                        const currentType = watchTaskResources?.[index]?.tipo || 'material';
+                                        if (currentType !== 'equipo') return null;
+
+                                        return (
+                                            <div key={field.id} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center bg-black/30 border border-white/10 p-3 min-w-0">
+                                                <input type="hidden" {...registerTask(`recursosTempo.${index}.tipo` as const)} value="equipo" />
+
+                                                <select
+                                                    {...registerTask(`recursosTempo.${index}.recursoId` as const)}
+                                                    className="md:col-span-9 w-full min-w-0 bg-dalca-black border border-white/20 p-2 text-xs font-bold outline-none"
+                                                    required
+                                                >
+                                                    <option value="">Seleccionar herramienta/equipo...</option>
+                                                    {equipment.map((item: any) => (
+                                                        <option key={item.id} value={item.id}>{item.nombre}</option>
+                                                    ))}
+                                                </select>
+
+                                                <input
+                                                    type="number"
+                                                    min={0.01}
+                                                    step="0.01"
+                                                    {...registerTask(`recursosTempo.${index}.cantidad` as const)}
+                                                    className="md:col-span-2 w-full min-w-0 bg-dalca-black border border-white/20 p-2 text-xs font-bold outline-none"
+                                                    placeholder="Cant."
+                                                    required
+                                                />
+
+                                                <button
+                                                    type="button"
+                                                    onClick={() => removeTaskResource(index)}
+                                                    className="md:col-span-1 text-zinc-500 hover:text-dalca-red justify-self-start md:justify-self-center"
+                                                >
+                                                    <Trash2 size={12} />
+                                                </button>
                                             </div>
                                         );
                                     })}
@@ -7401,8 +8037,8 @@ function App() {
                                             className="w-full mt-1 bg-dalca-black border border-white/20 p-2 text-white font-black outline-none"
                                         />
                                     </div>
-                                    <div className="bg-black/30 border border-white/10 p-2">
-                                        <p className="text-zinc-300 uppercase font-bold">Herramientas</p>
+                                    <div className="bg-black/70 border border-white/10 p-2">
+                                        <p className="text-zinc-100 uppercase font-bold">Herramientas</p>
                                         <input
                                             type="number"
                                             step="0.01"
@@ -7413,8 +8049,8 @@ function App() {
                                             className="w-full mt-1 bg-dalca-black border border-white/20 p-2 text-white font-black outline-none"
                                         />
                                     </div>
-                                    <div className="bg-black/30 border border-white/10 p-2">
-                                        <p className="text-zinc-300 uppercase font-bold">Mano de Obra</p>
+                                    <div className="bg-black/70 border border-white/10 p-2">
+                                        <p className="text-zinc-100 uppercase font-bold">Mano de Obra</p>
                                         <input
                                             type="number"
                                             step="0.01"
@@ -7425,8 +8061,8 @@ function App() {
                                             className="w-full mt-1 bg-dalca-black border border-white/20 p-2 text-white font-black outline-none"
                                         />
                                     </div>
-                                    <div className="bg-black/30 border border-dalca-red/40 p-2 col-span-2 md:col-span-1">
-                                        <p className="text-zinc-200 uppercase font-bold">Total actividad</p>
+                                    <div className="bg-black/80 border border-dalca-red/60 p-2 col-span-2 md:col-span-1">
+                                        <p className="text-zinc-50 uppercase font-bold">Total actividad</p>
                                         <input
                                             type="number"
                                             step="0.01"
@@ -7434,7 +8070,7 @@ function App() {
                                             value={editableSummary.totalActividad}
                                             onChange={(e) => setEditableSummary((prev) => ({ ...prev, totalActividad: e.target.value }))}
                                             placeholder={roundMoney(economicSummaryReferencial.autoTotalActividad).toFixed(2)}
-                                            className="w-full mt-1 bg-dalca-black border border-dalca-red/30 p-2 text-dalca-red font-black outline-none"
+                                            className="w-full mt-1 bg-dalca-black border border-dalca-red/60 p-2 text-dalca-red font-black outline-none"
                                         />
                                     </div>
                                 </div>
@@ -7756,6 +8392,7 @@ function App() {
                     <Modal title="Ingreso de Especialista (6D/SEM)" onClose={() => setShowStaffModal(false)}>
                         <form onSubmit={handleCreateStaff} className="space-y-6">
                             <Input label="Nombre Completo" value={newStaff.nombre} onChange={v => setNewStaff({ ...newStaff, nombre: v })} placeholder="Ej. Juan Pérez" />
+                            <Input label="ID/Carnet" required={false} value={newStaff.carnet} onChange={v => setNewStaff({ ...newStaff, carnet: v.toUpperCase() })} placeholder="DCS-0001 (vacío = automático)" />
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
                                     <div className="flex justify-between items-center mb-2">
@@ -7879,7 +8516,7 @@ function App() {
                                     </select>
                                 </div>
                             </div>
-                            <button type="submit" className="btn-dalca w-full bg-dalca-red py-4 font-black uppercase tracking-widest">Guardar Especialista</button>
+                            <button type="submit" className="btn-dalca w-full bg-dalca-red py-4 font-black uppercase tracking-widest">GUARDAR</button>
                         </form>
                     </Modal>
                 )
@@ -8247,25 +8884,25 @@ function App() {
                         <form onSubmit={handleSubmitActivity(handleCreateActivityRHF)} className="space-y-8">
                             <fieldset disabled={templateModalMode === 'view'} className="space-y-8">
                             <div className="bg-dalca-red/10 p-5 rounded-sm border border-dalca-red/20 mb-6">
-                                <h4 className="text-[10px] font-black text-dalca-red uppercase tracking-widest mb-2 flex items-center gap-2">
+                                <h4 className="text-xs font-black text-dalca-red uppercase tracking-widest mb-2 flex items-center gap-2">
                                     <Calculator size={14} /> Constructor Paramétrico BIM
                                 </h4>
-                                <p className="text-[9px] text-zinc-300 leading-relaxed">
+                                <p className="text-sm text-zinc-200 leading-relaxed">
                                     Define la receta de tu "Actividad". Usa variables para crear modelos que se adapten automáticamente a la geometría real de los proyectos.
                                 </p>
                             </div>
 
                             {/* Bloque 1: Datos Generales */}
                             <div className="space-y-5 pb-5 border-b border-white/10">
-                                <h4 className="text-[10px] font-black text-zinc-500 uppercase tracking-widest flex items-center gap-2"><Target size={14} /> 1. Datos Generales</h4>
+                                <h4 className="text-[16px] font-black text-white uppercase tracking-widest flex items-center gap-2"><Target size={14} /> 1. Datos Generales</h4>
                                 <div className="grid grid-cols-1 gap-5">
                                     <div>
-                                        <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Nombre Comercial <HelpTooltip text="El nombre que identificará la actividad en los presupuestos y la programación." /></label>
+                                        <label className="text-xs font-black uppercase tracking-widest text-zinc-300 block mb-2">Nombre Comercial <HelpTooltip text="El nombre que identificará la actividad en los presupuestos y la programación." /></label>
                                         <input required {...registerActivity('nombre')} className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none" placeholder="Ej. Losa de Fundación e=20cm" />
                                     </div>
                                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
                                         <div>
-                                            <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Categoría Técnica <HelpTooltip text="Familia técnica a la que pertenece la partida." /></label>
+                                            <label className="text-xs font-black uppercase tracking-widest text-zinc-300 block mb-2">Categoría Técnica <HelpTooltip text="Familia técnica a la que pertenece la partida." /></label>
                                             <select required {...registerActivity('categoria')} className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none appearance-none cursor-pointer">
                                                 <option value="">Seleccionar...</option>
                                                 <option value="PREPARACION">PREPARACIÓN DEL SITIO</option>
@@ -8275,8 +8912,14 @@ function App() {
                                             </select>
                                         </div>
                                         <div>
-                                            <label className="text-[10px] font-black uppercase tracking-widest text-zinc-500 block mb-2">Descripción Corta</label>
-                                            <input {...registerActivity('descripcion')} className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none" />
+                                            <label className="text-xs font-black uppercase tracking-widest text-zinc-300 block mb-2">Descripción del Sistema (Editable)</label>
+                                            <textarea
+                                                {...registerActivity('descripcion')}
+                                                rows={3}
+                                                placeholder="Describe qué resuelve este sistema, alcance técnico y criterio de uso."
+                                                className="w-full bg-dalca-gray-dark border border-white/10 p-4 text-sm font-bold focus:border-dalca-red outline-none resize-y min-h-[92px]"
+                                            />
+                                            <p className="text-[11px] text-zinc-400 mt-1 italic">Esta descripción ayuda a identificar el sistema en creación y actualización.</p>
                                         </div>
                                     </div>
                                 </div>
@@ -8285,6 +8928,12 @@ function App() {
                                     <div className="mb-2 flex flex-col gap-1">
                                         <span className="text-[10px] font-black text-dalca-red uppercase">Actividad actual:</span>
                                         <span className="text-[13px] font-bold text-white">{watchActivity('nombre') || <span className='italic text-zinc-500'>Sin nombre</span>}</span>
+                                    </div>
+                                    <div className="mb-2 flex flex-col gap-1">
+                                        <span className="text-[10px] font-black text-dalca-red uppercase">Descripción del sistema:</span>
+                                        <span className="text-[12px] text-zinc-200">
+                                            {watchActivity('descripcion') || <span className='italic text-zinc-500'>Sin descripción</span>}
+                                        </span>
                                     </div>
                                     <div className="mb-2">
                                         <span className="text-[10px] font-black text-dalca-red uppercase">Fórmula base:</span>
@@ -8307,7 +8956,7 @@ function App() {
 
                             {/* Bloque 2: Motor Dinámico y Arquetipo */}
                             <div className="space-y-5 pb-5 border-b border-white/10">
-                                <h4 className="text-[10px] font-black text-zinc-500 uppercase tracking-widest flex items-center gap-2"><Maximize2 size={14} /> 2. Motor Funcional Geométrico</h4>
+                                <h4 className="text-[16px] font-black text-white uppercase tracking-widest flex items-center gap-2"><Maximize2 size={14} /> 2. Motor Funcional Geométrico</h4>
 
                                 <div className="bg-zinc-900 border border-white/5 p-5 space-y-5">
                                     <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
@@ -8395,7 +9044,7 @@ function App() {
                             {/* Bloque 3: Variables Requeridas */}
                             <div className="space-y-5">
                                 <div className="flex justify-between items-center">
-                                        <h4 className="text-[10px] font-black text-zinc-500 uppercase tracking-widest flex items-center gap-2"><Package size={14} /> 3. Variables Requeridas para la UDO (Unidad de Obra)</h4>
+                                        <h4 className="text-[16px] font-black text-white uppercase tracking-widest flex items-center gap-2"><Package size={14} /> 3. Variables Requeridas para la UDO (Unidad de Obra)</h4>
                                     <button type="button" onClick={() => appendConfig({ id: '', label: '' })} className="text-[9px] font-black text-dalca-red uppercase hover:underline flex items-center gap-1"><Plus size={10} /> Añadir Variable</button>
                                 </div>
 
@@ -8416,7 +9065,17 @@ function App() {
 
                             <div className="space-y-5 pb-2 border-t border-white/10 pt-5">
                                 <div className="flex justify-between items-center">
-                                    <h4 className="text-[10px] font-black text-zinc-500 uppercase tracking-widest flex items-center gap-2"><Package size={14} /> 4. Insumos mínimos por plantilla</h4>
+                                    <h4 className="text-[16px] font-black text-white uppercase tracking-widest flex items-center gap-2"><Package size={14} /> 4. Insumos mínimos por plantilla</h4>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setTemplateSupplyAddTarget('BASE');
+                                            setShowTemplateSupplySelector(true);
+                                        }}
+                                        className="text-[9px] font-black text-dalca-red uppercase hover:underline flex items-center gap-1"
+                                    >
+                                        <Plus size={10} /> Añadir Insumo
+                                    </button>
                                 </div>
 
                                 <div className="flex flex-wrap gap-2">
@@ -8457,6 +9116,35 @@ function App() {
                                                 ))}
                                             </div>
                                         )}
+                                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                                            <span className="text-[9px] font-black uppercase px-2 py-1 border border-emerald-500/30 bg-emerald-500/10 text-emerald-300">
+                                                Sugeridos: {templateSupplySuggestedCount}
+                                            </span>
+                                            <span className="text-[9px] font-black uppercase px-2 py-1 border border-amber-500/30 bg-amber-500/10 text-amber-300">
+                                                Manuales: {templateSupplyManualCount}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                onClick={() => setTemplateSupplyReviewFilter('ALL')}
+                                                className={`text-[9px] font-black uppercase px-2 py-1 border ${templateSupplyReviewFilter === 'ALL' ? 'border-dalca-red/60 text-dalca-red bg-dalca-red/10' : 'border-white/20 text-zinc-300'}`}
+                                            >
+                                                Todos
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setTemplateSupplyReviewFilter('MANUAL')}
+                                                className={`text-[9px] font-black uppercase px-2 py-1 border ${templateSupplyReviewFilter === 'MANUAL' ? 'border-amber-500/60 text-amber-300 bg-amber-500/10' : 'border-white/20 text-zinc-300'}`}
+                                            >
+                                                Solo modificados
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setTemplateSupplyReviewFilter('SUGERIDO')}
+                                                className={`text-[9px] font-black uppercase px-2 py-1 border ${templateSupplyReviewFilter === 'SUGERIDO' ? 'border-emerald-500/60 text-emerald-300 bg-emerald-500/10' : 'border-white/20 text-zinc-300'}`}
+                                            >
+                                                Solo sugeridos
+                                            </button>
+                                        </div>
                                         <div className="space-y-3">
                                             <div className="border border-emerald-500/30 bg-emerald-950/20 p-3 rounded-sm">
                                                 <div className="flex items-center justify-between mb-2">
@@ -8472,14 +9160,19 @@ function App() {
                                                         <Plus size={10} /> Añadir base
                                                     </button>
                                                 </div>
-                                                {templateSupplyBaseRows.length === 0 ? (
+                                                {templateSupplyBaseRowsVisible.length === 0 ? (
                                                     <p className="text-[10px] text-zinc-500">No hay insumos base definidos.</p>
                                                 ) : (
                                                     <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
-                                                        {templateSupplyBaseRows.map((row: any) => (
+                                                        {templateSupplyBaseRowsVisible.map((row: any) => (
                                                             <div key={`base-${row.materialId}-${row.index}`} className="flex items-center justify-between gap-3 border border-white/10 bg-zinc-900 px-3 py-2">
                                                                 <div className="min-w-0 flex-1">
-                                                                    <p className="text-[13px] font-semibold text-zinc-100 truncate leading-6">{row.nombre}</p>
+                                                                    <p className="text-[13px] font-semibold text-zinc-100 truncate leading-6 flex items-center gap-2">
+                                                                        <span>{row.nombre}</span>
+                                                                        <span className={`text-[9px] font-black uppercase px-1.5 py-0.5 border ${isTemplateSupplyManual(row) ? 'border-amber-500/40 text-amber-300 bg-amber-500/10' : 'border-emerald-500/40 text-emerald-300 bg-emerald-500/10'}`}>
+                                                                            {isTemplateSupplyManual(row) ? 'Manual' : 'Sugerido'}
+                                                                        </span>
+                                                                    </p>
                                                                     <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
                                                                         <span className="text-[10px] font-black uppercase px-2 py-1 bg-zinc-800 text-zinc-300 border border-white/10">{String(row.categoria || 'SIN_CATEGORIA').replace(/_/g, ' ')}</span>
                                                                         <input
@@ -8491,6 +9184,7 @@ function App() {
                                                                                 const safeOrder = Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : row.index + 1;
                                                                                 const currentRows = Array.isArray(watchTemplateSupplies) ? watchTemplateSupplies : [];
                                                                                 const current = currentRows[row.index] || {};
+                                                                                markTemplateSupplyManual(row);
                                                                                 updateTemplateSupply(row.index, {
                                                                                     ...current,
                                                                                     materialId: String(current?.materialId || row.materialId || ''),
@@ -8507,9 +9201,34 @@ function App() {
                                                                     </div>
                                                                 </div>
                                                                 <div className="flex items-center gap-2 shrink-0">
+                                                                    {isTemplateSupplyManual(row) && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => {
+                                                                                const currentRows = Array.isArray(watchTemplateSupplies) ? watchTemplateSupplies : [];
+                                                                                const current = currentRows[row.index] || {};
+                                                                                const suggested = getTemplateSupplySuggestion(row);
+                                                                                updateTemplateSupply(row.index, {
+                                                                                    ...current,
+                                                                                    materialId: String(current?.materialId || row.materialId || ''),
+                                                                                    formulaConsumo: suggested.formulaConsumo,
+                                                                                    tipoDependenciaCalculo: normalizeTipoDependenciaCalculo(suggested.tipoDependenciaCalculo),
+                                                                                    dependeDeMaterialId: String(suggested.dependeDeMaterialId || ''),
+                                                                                    ordenCalculo: Number.isFinite(Number(current?.ordenCalculo))
+                                                                                        ? Math.max(1, Math.floor(Number(current.ordenCalculo)))
+                                                                                        : (Number.isFinite(Number(row.ordenCalculo)) ? Number(row.ordenCalculo) : row.index + 1),
+                                                                                });
+                                                                                unmarkTemplateSupplyManual(row);
+                                                                            }}
+                                                                            className="text-[9px] font-black uppercase text-emerald-300 hover:underline"
+                                                                            title="Restaurar sugerencia"
+                                                                        >
+                                                                            Restaurar sugerencia
+                                                                        </button>
+                                                                    )}
                                                                     <button
                                                                         type="button"
-                                                                        onClick={() => removeTemplateSupply(row.index)}
+                                                                        onClick={() => handleRemoveTemplateSupplyRow(row)}
                                                                         className="text-zinc-400 hover:text-dalca-red"
                                                                         title="Eliminar de plantilla"
                                                                     >
@@ -8536,14 +9255,19 @@ function App() {
                                                         <Plus size={10} /> Añadir dependiente
                                                     </button>
                                                 </div>
-                                                {templateSupplyDependentRows.length === 0 ? (
+                                                {templateSupplyDependentRowsVisible.length === 0 ? (
                                                     <p className="text-[10px] text-zinc-500">No hay insumos dependientes definidos.</p>
                                                 ) : (
                                                     <div className="space-y-2 max-h-52 overflow-y-auto pr-1">
-                                                        {templateSupplyDependentRows.map((row: any) => (
+                                                        {templateSupplyDependentRowsVisible.map((row: any) => (
                                                             <div key={`dep-${row.materialId}-${row.index}`} className="flex items-center justify-between gap-3 border border-white/10 bg-zinc-900 px-3 py-2">
                                                                 <div className="min-w-0 flex-1">
-                                                                    <p className="text-[13px] font-semibold text-zinc-100 truncate leading-6">{row.nombre}</p>
+                                                                    <p className="text-[13px] font-semibold text-zinc-100 truncate leading-6 flex items-center gap-2">
+                                                                        <span>{row.nombre}</span>
+                                                                        <span className={`text-[9px] font-black uppercase px-1.5 py-0.5 border ${isTemplateSupplyManual(row) ? 'border-amber-500/40 text-amber-300 bg-amber-500/10' : 'border-emerald-500/40 text-emerald-300 bg-emerald-500/10'}`}>
+                                                                            {isTemplateSupplyManual(row) ? 'Manual' : 'Sugerido'}
+                                                                        </span>
+                                                                    </p>
                                                                     <div className="mt-1.5 flex flex-wrap items-center gap-2.5">
                                                                         <span className="text-[10px] font-black uppercase px-2 py-1 bg-zinc-800 text-zinc-300 border border-white/10">{String(row.categoria || 'SIN_CATEGORIA').replace(/_/g, ' ')}</span>
                                                                         <input
@@ -8555,6 +9279,7 @@ function App() {
                                                                                 const safeOrder = Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : row.index + 1;
                                                                                 const currentRows = Array.isArray(watchTemplateSupplies) ? watchTemplateSupplies : [];
                                                                                 const current = currentRows[row.index] || {};
+                                                                                markTemplateSupplyManual(row);
                                                                                 updateTemplateSupply(row.index, {
                                                                                     ...current,
                                                                                     materialId: String(current?.materialId || row.materialId || ''),
@@ -8572,6 +9297,7 @@ function App() {
                                                                             onChange={(event) => {
                                                                                 const currentRows = Array.isArray(watchTemplateSupplies) ? watchTemplateSupplies : [];
                                                                                 const current = currentRows[row.index] || {};
+                                                                                markTemplateSupplyManual(row);
                                                                                 updateTemplateSupply(row.index, {
                                                                                     ...current,
                                                                                     materialId: String(current?.materialId || row.materialId || ''),
@@ -8595,6 +9321,7 @@ function App() {
                                                                             onChange={(event) => {
                                                                                 const currentRows = Array.isArray(watchTemplateSupplies) ? watchTemplateSupplies : [];
                                                                                 const current = currentRows[row.index] || {};
+                                                                                markTemplateSupplyManual(row);
                                                                                 updateTemplateSupply(row.index, {
                                                                                     ...current,
                                                                                     materialId: String(current?.materialId || row.materialId || ''),
@@ -8618,9 +9345,34 @@ function App() {
                                                                     </div>
                                                                 </div>
                                                                 <div className="flex items-center gap-2 shrink-0">
+                                                                    {isTemplateSupplyManual(row) && (
+                                                                        <button
+                                                                            type="button"
+                                                                            onClick={() => {
+                                                                                const currentRows = Array.isArray(watchTemplateSupplies) ? watchTemplateSupplies : [];
+                                                                                const current = currentRows[row.index] || {};
+                                                                                const suggested = getTemplateSupplySuggestion(row);
+                                                                                updateTemplateSupply(row.index, {
+                                                                                    ...current,
+                                                                                    materialId: String(current?.materialId || row.materialId || ''),
+                                                                                    formulaConsumo: suggested.formulaConsumo,
+                                                                                    tipoDependenciaCalculo: normalizeTipoDependenciaCalculo(suggested.tipoDependenciaCalculo),
+                                                                                    dependeDeMaterialId: String(suggested.dependeDeMaterialId || ''),
+                                                                                    ordenCalculo: Number.isFinite(Number(current?.ordenCalculo))
+                                                                                        ? Math.max(1, Math.floor(Number(current.ordenCalculo)))
+                                                                                        : (Number.isFinite(Number(row.ordenCalculo)) ? Number(row.ordenCalculo) : row.index + 1),
+                                                                                });
+                                                                                unmarkTemplateSupplyManual(row);
+                                                                            }}
+                                                                            className="text-[9px] font-black uppercase text-emerald-300 hover:underline"
+                                                                            title="Restaurar sugerencia"
+                                                                        >
+                                                                            Restaurar sugerencia
+                                                                        </button>
+                                                                    )}
                                                                     <button
                                                                         type="button"
-                                                                        onClick={() => removeTemplateSupply(row.index)}
+                                                                        onClick={() => handleRemoveTemplateSupplyRow(row)}
                                                                         className="text-zinc-400 hover:text-dalca-red"
                                                                         title="Eliminar de plantilla"
                                                                     >
@@ -8756,7 +9508,7 @@ function App() {
 
                             <div className="space-y-5 pb-2 border-t border-white/10 pt-5">
                                 <div className="flex justify-between items-center">
-                                    <h4 className="text-[10px] font-black text-zinc-500 uppercase tracking-widest flex items-center gap-2"><Hammer size={14} /> 5. Herramientas mínimas por plantilla</h4>
+                                    <h4 className="text-[16px] font-black text-white uppercase tracking-widest flex items-center gap-2"><Hammer size={14} /> 5. Herramientas mínimas por plantilla</h4>
                                 </div>
 
                                 {templateToolsAddedPreview.length > 0 && (
@@ -8884,6 +9636,257 @@ function App() {
                                             </button>
                                         </div>
                                         <p className="text-[9px] text-zinc-500">Por ahora todas las fórmulas de herramienta usan <span className="font-mono text-dalca-red">ResultadoBase</span> como referencia.</p>
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="space-y-5 pb-2 border-t border-white/10 pt-5">
+                                <div className="flex justify-between items-center">
+                                    <h4 className="text-[16px] font-black text-white uppercase tracking-widest flex items-center gap-2"><Users size={14} /> 6. Personal requerido por plantilla</h4>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowTemplatePersonalSelector(true)}
+                                        className="text-[9px] font-black text-dalca-red uppercase hover:underline flex items-center gap-1"
+                                    >
+                                        <Plus size={10} /> Añadir requerimiento
+                                    </button>
+                                </div>
+
+                                {templatePersonalFields.length === 0 && (
+                                    <p className="text-[10px] text-zinc-500">No hay personal requerido configurado.</p>
+                                )}
+
+                                {templatePersonalFields.length > 0 && (
+                                    <div className="border border-emerald-500/20 bg-black/30 p-3 rounded-sm space-y-2">
+                                        <p className="text-[12px] font-black uppercase tracking-widest text-emerald-300">Personal requerido en la plantilla ({templatePersonalFields.length})</p>
+                                        <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
+                                            {templatePersonalFields.map((row: any, index: number) => {
+                                                const selectedEquipo = String(watchTemplatePersonal?.[index]?.equipo || row?.equipo || 'OPERATIVO').toUpperCase();
+                                                const selectedNivel = String(watchTemplatePersonal?.[index]?.nivel || row?.nivel || 'JOURNEYMAN').toUpperCase();
+
+                                                return (
+                                                    <div key={row.id} className="flex items-center justify-between gap-3 border border-white/10 bg-zinc-900 px-3 py-2">
+                                                        <div className="min-w-0 flex-1">
+                                                            <p className="text-[12px] text-zinc-100 truncate leading-5">
+                                                                Requerido: {selectedEquipo} / {selectedNivel}
+                                                            </p>
+                                                            <div className="mt-1 flex items-center gap-2">
+                                                                <select
+                                                                    {...registerActivity(`personalRequerido.${index}.equipo` as const)}
+                                                                    className="flex-1 bg-zinc-950 border border-white/20 p-2 text-xs outline-none focus:border-dalca-red text-zinc-100"
+                                                                    required
+                                                                >
+                                                                    {equiposTrabajo.map((equipoValue) => (
+                                                                        <option key={equipoValue} value={equipoValue}>{equipoValue}</option>
+                                                                    ))}
+                                                                </select>
+                                                                <select
+                                                                    {...registerActivity(`personalRequerido.${index}.nivel` as const)}
+                                                                    className="flex-1 bg-zinc-950 border border-white/20 p-2 text-xs outline-none focus:border-dalca-red text-zinc-100"
+                                                                    required
+                                                                >
+                                                                    {nivelesTecnicos.map((nivelValue) => (
+                                                                        <option key={nivelValue} value={nivelValue}>{nivelValue}</option>
+                                                                    ))}
+                                                                </select>
+                                                                <input
+                                                                    type="number"
+                                                                    min={1}
+                                                                    step="1"
+                                                                    {...registerActivity(`personalRequerido.${index}.cantidad` as const)}
+                                                                    className="w-20 bg-zinc-950 border border-white/20 p-2 text-xs outline-none focus:border-dalca-red text-zinc-100"
+                                                                    placeholder="Cant."
+                                                                    required
+                                                                />
+                                                            </div>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => removeTemplatePersonal(index)}
+                                                            className="text-zinc-400 hover:text-dalca-red"
+                                                            title="Eliminar de plantilla"
+                                                        >
+                                                            <Trash2 size={14} />
+                                                        </button>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                )}
+
+                                {showTemplatePersonalSelector && (
+                                    <div className="mt-2 flex flex-col gap-2 border border-white/10 bg-zinc-900 p-3 rounded-sm">
+                                        <div className="flex flex-wrap items-center gap-2">
+                                            <div className="flex items-center gap-2">
+                                                <label className="text-[10px] text-zinc-400 uppercase font-black">Equipo</label>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const raw = prompt('Nuevo equipo de trabajo:');
+                                                        const value = String(raw || '').trim().toUpperCase();
+                                                        if (!value) return;
+                                                        if (equiposTrabajo.includes(value)) return;
+                                                        setEquiposTrabajo((prev) => [...prev, value]);
+                                                    }}
+                                                    className="text-dalca-red hover:text-red-300"
+                                                    title="Crear equipo"
+                                                >
+                                                    <Plus size={12} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const current = String((watchTemplatePersonal?.[0]?.equipo || equiposTrabajo[0] || '')).toUpperCase();
+                                                        if (!current) return;
+                                                        const raw = prompt('Renombrar equipo:', current);
+                                                        const next = String(raw || '').trim().toUpperCase();
+                                                        if (!next || next === current) return;
+                                                        setEquiposTrabajo((prev) => prev.map((item) => (item === current ? next : item)));
+                                                        const rows = Array.isArray(watchTemplatePersonal) ? watchTemplatePersonal : [];
+                                                        setActivityValue('personalRequerido', rows.map((row: any) => ({
+                                                            ...row,
+                                                            equipo: String(row?.equipo || '').toUpperCase() === current ? next : row.equipo,
+                                                        })) as any);
+                                                    }}
+                                                    className="text-zinc-300 hover:text-white"
+                                                    title="Renombrar equipo"
+                                                >
+                                                    <Edit3 size={11} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const current = String((watchTemplatePersonal?.[0]?.equipo || equiposTrabajo[0] || '')).toUpperCase();
+                                                        if (!current) return;
+                                                        if (!confirm(`¿Eliminar equipo \"${current}\"?`)) return;
+                                                        setEquiposTrabajo((prev) => prev.filter((item) => item !== current));
+                                                        const rows = Array.isArray(watchTemplatePersonal) ? watchTemplatePersonal : [];
+                                                        setActivityValue('personalRequerido', rows.filter((row: any) => String(row?.equipo || '').toUpperCase() !== current) as any);
+                                                    }}
+                                                    className="text-red-400 hover:text-red-300"
+                                                    title="Eliminar equipo"
+                                                >
+                                                    <Trash2 size={11} />
+                                                </button>
+                                            </div>
+                                            <div className="flex items-center gap-2">
+                                                <label className="text-[10px] text-zinc-400 uppercase font-black">Nivel</label>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const raw = prompt('Nuevo nivel técnico:');
+                                                        const value = String(raw || '').trim().toUpperCase();
+                                                        if (!value) return;
+                                                        if (nivelesTecnicos.includes(value)) return;
+                                                        setNivelesTecnicos((prev) => [...prev, value]);
+                                                    }}
+                                                    className="text-dalca-red hover:text-red-300"
+                                                    title="Crear nivel"
+                                                >
+                                                    <Plus size={12} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const current = String((watchTemplatePersonal?.[0]?.nivel || nivelesTecnicos[0] || '')).toUpperCase();
+                                                        if (!current) return;
+                                                        const raw = prompt('Renombrar nivel técnico:', current);
+                                                        const next = String(raw || '').trim().toUpperCase();
+                                                        if (!next || next === current) return;
+                                                        setNivelesTecnicos((prev) => prev.map((item) => (item === current ? next : item)));
+                                                        const rows = Array.isArray(watchTemplatePersonal) ? watchTemplatePersonal : [];
+                                                        setActivityValue('personalRequerido', rows.map((row: any) => ({
+                                                            ...row,
+                                                            nivel: String(row?.nivel || '').toUpperCase() === current ? next : row.nivel,
+                                                        })) as any);
+                                                    }}
+                                                    className="text-zinc-300 hover:text-white"
+                                                    title="Renombrar nivel"
+                                                >
+                                                    <Edit3 size={11} />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const current = String((watchTemplatePersonal?.[0]?.nivel || nivelesTecnicos[0] || '')).toUpperCase();
+                                                        if (!current) return;
+                                                        if (!confirm(`¿Eliminar nivel técnico \"${current}\"?`)) return;
+                                                        setNivelesTecnicos((prev) => prev.filter((item) => item !== current));
+                                                        const rows = Array.isArray(watchTemplatePersonal) ? watchTemplatePersonal : [];
+                                                        setActivityValue('personalRequerido', rows.filter((row: any) => String(row?.nivel || '').toUpperCase() !== current) as any);
+                                                    }}
+                                                    className="text-red-400 hover:text-red-300"
+                                                    title="Eliminar nivel"
+                                                >
+                                                    <Trash2 size={11} />
+                                                </button>
+                                            </div>
+                                        </div>
+                                        <div className="flex items-center gap-2">
+                                            <select
+                                                value={templatePersonalDraftId}
+                                                onChange={(e) => setTemplatePersonalDraftId(e.target.value)}
+                                                className="flex-1 bg-zinc-950 border border-white/20 p-2 text-xs outline-none focus:border-dalca-red text-zinc-100"
+                                            >
+                                                <option value="">Seleccionar equipo / nivel...</option>
+                                                {equiposTrabajo.flatMap((eq) =>
+                                                    nivelesTecnicos.map((nv) => ({
+                                                        key: `${eq}||${nv}`,
+                                                        value: `${eq}||${nv}`,
+                                                        label: `${eq} / ${nv}`,
+                                                    }))
+                                                ).map((entry) => (
+                                                    <option key={entry.key} value={entry.value}>{entry.label}</option>
+                                                ))}
+                                            </select>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const raw = String(templatePersonalDraftId || '').trim();
+                                                    if (!raw || !raw.includes('||')) {
+                                                        addLog('Selecciona equipo y nivel para agregar requerimiento.', 'error');
+                                                        return;
+                                                    }
+
+                                                    const [equipo, nivel] = raw.split('||').map((value) => String(value || '').trim().toUpperCase());
+                                                    if (!equipo || !nivel) {
+                                                        addLog('Equipo o nivel inválido.', 'error');
+                                                        return;
+                                                    }
+
+                                                    const currentRows = Array.isArray(watchTemplatePersonal) ? watchTemplatePersonal : [];
+                                                    const alreadyExists = currentRows.some((item: any) =>
+                                                        String(item?.equipo || '').toUpperCase() === equipo &&
+                                                        String(item?.nivel || '').toUpperCase() === nivel
+                                                    );
+                                                    if (alreadyExists) {
+                                                        addLog('Ese equipo/nivel ya está agregado a la plantilla.', 'info');
+                                                        setShowTemplatePersonalSelector(false);
+                                                        setTemplatePersonalDraftId('');
+                                                        return;
+                                                    }
+
+                                                    appendTemplatePersonal({ equipo, nivel, cantidad: '1' });
+                                                    addLog('Requerimiento de personal agregado a la plantilla.', 'success');
+                                                    setShowTemplatePersonalSelector(false);
+                                                    setTemplatePersonalDraftId('');
+                                                }}
+                                                className="px-3 py-2 text-[9px] font-black uppercase bg-emerald-600 text-white hover:bg-emerald-500"
+                                            >
+                                                Confirmar
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    setShowTemplatePersonalSelector(false);
+                                                    setTemplatePersonalDraftId('');
+                                                }}
+                                                className="px-3 py-2 text-[9px] font-black uppercase bg-zinc-800 text-zinc-300 hover:bg-zinc-700"
+                                            >
+                                                Cancelar
+                                            </button>
+                                        </div>
                                     </div>
                                 )}
                             </div>

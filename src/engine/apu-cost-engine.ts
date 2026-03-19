@@ -406,7 +406,7 @@ export async function calculateProjectApuCost(proyectoId: string): Promise<Proje
       }
 
       for (const asignacion of (tarea.recursos || []) as any[]) {
-        const cantidadTeorica = toNum(asignacion.cantidad);
+        const cantidadTeorica = toNum(asignacion.cantidadTeorica ?? asignacion.cantidad);
         const desperdicioPct = toNum((asignacion as any).desperdicioPct, 0);
         const cantidadReal = cantidadTeorica * (1 + desperdicioPct);
         const precioUnitario = toNum(asignacion.costoUnitario);

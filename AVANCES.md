@@ -1,5 +1,80 @@
 # 📊 AVANCES DALCAMETRIX - LOG DE INGENIERÍA
 
+## 📅 Sesión: 18 de Marzo, 2026 - Export CSV antes/después de taxonomía de insumos
+
+### ✅ Avances aplicados
+- Se implementó script reproducible de reporte tabular por insumo:
+  - `scripts/export-material-taxonomy-before-after.mjs`.
+  - Comando npm: `npm run report:taxonomy:before-after`.
+- El reporte compara baseline vs estado actual en BD y exporta columnas `_antes` y `_despues` para:
+  - `categoria`, `familiaTecnica`, `subfamiliaTecnica`, `rolRecetaSugerido`.
+  - `categoriaId`, `familiaTecnicaId`, `subfamiliaTecnicaId`, `rolRecetaSugeridoId`.
+- Se agregó soporte a snapshot con BOM UTF-8 para baseline (`tmp/db_full_snapshot.json`).
+- Salida validada en `logs/material-taxonomy-before-after-20260318-065635.csv`.
+
+### 🔎 Resultado validado
+- Ejecución OK: `current=35`, `baseline=33`, `merged=35`.
+- El CSV queda listo para auditoría de consistencia y trazabilidad de normalización relacional.
+
+## 📅 Sesión: 11 de Marzo, 2026 - Registro de personal + estabilización de cálculo PRB-MORT-001
+
+### ✅ Avances aplicados
+- Se implementó carnet de talento humano con formato consecutivo automático:
+  - Prefijo fijo `DCS-`.
+  - Secuencia incremental (`DCS-0001` en adelante).
+  - Persistencia y unicidad garantizada en backend.
+- Se actualizó el formulario de personal técnico:
+  - Nuevo campo `ID/Carnet` (opcional; vacío = autogenerado).
+  - Botón principal renombrado a `GUARDAR`.
+- Se rediseñó el listado de personal técnico para mayor densidad visual:
+  - Formato alargado tipo listado (similar al de insumos).
+  - Registro compacto en dos líneas para visualizar más filas por pantalla.
+- Se corrigió la validación de variables dinámicas para tareas:
+  - Compatibilidad por alias entre `esp_min/esp_max` y `espesor_minimo/espesor_max`.
+  - Evita rechazos falsos al guardar actividad cuando la plantilla y la carga usan nombres equivalentes.
+- Se estabilizó el cálculo base en backend y frontend para plantillas paramétricas:
+  - Se añadieron alias legacy al scope de evaluación.
+  - Se evitó fallback agresivo a `Area` cuando una fórmula no resuelve variables.
+  - Se sincronizó `ResultadoBase` real dentro del scope en backend para no inflar insumos de fórmula.
+
+### ✅ Avances aplicados (blindaje de plantillas y coherencia de medición)
+- Se auditó y formalizó el estado real de `arquetipo` (Comportamiento Físico):
+  - Frontend usa lista fija.
+  - Backend/BD persistían string libre.
+- Se reforzó backend para normalizar `arquetipo` (aliases tipo `M2`, `ML`, `LINEAL`, etc.) a valores canónicos (AREA/VOLUMEN/LINEAL/UNIDAD/GLOBAL).
+- Se añadió validación “inteligente” de la fórmula maestra (`formulaVolumenBase`) como raíz del sistema:
+  - Bloqueo de guardado cuando la fórmula está vacía o tiene variables no definidas.
+  - Reglas mínimas por arquetipo (ej: AREA requiere referenciar `Area`).
+  - Detección de tokens no resueltos (variables usadas pero no declaradas).
+- Se implementó validación mínima de **coherencia dimensional** entre arquetipo y receta de insumos de la plantilla:
+  - Reglas base para `tipoRendimiento` (ej: `M3_UNIDAD` incompatible con plantillas AREA/LINEAL/UNIDAD).
+  - Reglas para `DOSIS_CEMENTO_PCT` (requiere referencia/cemento disponible para cálculo coherente).
+  - Se exigió `rendimientoTeorico > 0` cuando aplica (no-MANUAL).
+- Se ajustó el enforcement para no romper flujo de trabajo:
+  - Al guardar plantilla: la coherencia dimensional retorna **warnings** (no bloquea).
+  - Al asignar/actualizar tarea con plantilla: incoherencias **bloquean** (hard fail) para evitar resultados inválidos en ejecución.
+- Se mejoró diagnóstico en UI al guardar/actualizar plantilla:
+  - Se muestran/registran `details` del backend.
+  - Se exponen `warnings` (si existen) para acción correctiva sin frenar guardado.
+- Se verificó existencia de plantilla por nombre:
+  - No existe exactamente “Vaciado de Losa (Cemento + Arena + Granson) segun Espesor”.
+  - Se encontró coincidencia cercana “Vaciado de Losa”.
+
+### 🔎 Resultado validado
+- Sistema operativo en local con API en `http://127.0.0.1:3002`.
+- Frontend operativo (con fallback de puerto de Vite cuando 5173 está ocupado).
+- Reproceso de `PRB-MORT-001` ya no falla por variables faltantes cuando se envían alias equivalentes.
+- Build compilando OK posterior a cambios (warning conocido de chunk-size en Vite, sin romper build).
+
+### 📌 Notas de continuidad
+- En esta sesión se trabajó sobre la causa raíz del cálculo inflado de cemento:
+  - variables de espesor no mapeadas + uso de `ResultadoBase` no actualizado en scope de backend.
+- Queda pendiente validación funcional final en UI sobre el bloque de “Cálculo Automático de Insumos de la Planilla” para cerrar evidencia visual.
+
+### 📌 Notas de continuidad (fase recetas)
+- El motor actual usa `formulaConsumo` por insumo y metadatos (`dependeDeMaterialId`) principalmente para orden/validación, no como driver numérico general.
+- Aún no existe modelo persistido de unidades/dimensiones (conversiones, densidades, rendimiento de mezclas); la coherencia implementada es MVP para bloquear combinaciones obvias y guiar corrección.
+
 ## 📅 Sesión: 9 de Marzo, 2026 - Corrección de Cálculo de Malla en Asignación de Actividades
 
 ### ✅ Avances aplicados

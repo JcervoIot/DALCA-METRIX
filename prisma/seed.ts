@@ -23,8 +23,10 @@ async function main() {
     // ==========================================
     console.log('📦 Creando catálogo de materiales...');
 
-    const matCemento = await prisma.material.create({
-        data: {
+    const matCemento = await prisma.material.upsert({
+        where: { nombre: 'Cemento Gris Tipo Portland' },
+        update: {},
+        create: {
             nombre: 'Cemento Gris Tipo Portland',
             marca: 'Generico',
             unidadComercial: 'SACO',
@@ -35,8 +37,10 @@ async function main() {
         }
     });
 
-    const matArena = await prisma.material.create({
-        data: {
+    const matArena = await prisma.material.upsert({
+        where: { nombre: 'Arena Lavada' },
+        update: {},
+        create: {
             nombre: 'Arena Lavada',
             marca: 'Generico',
             unidadComercial: 'M3',
@@ -47,8 +51,10 @@ async function main() {
         }
     });
 
-    const matPlastol = await prisma.material.create({
-        data: {
+    const matPlastol = await prisma.material.upsert({
+        where: { nombre: 'Aditivo Plastol (Plastificante)' },
+        update: {},
+        create: {
             nombre: 'Aditivo Plastol (Plastificante)',
             marca: 'Generico',
             unidadComercial: 'TAMBOR',
@@ -59,8 +65,10 @@ async function main() {
         }
     });
 
-    const matFibra = await prisma.material.create({
-        data: {
+    const matFibra = await prisma.material.upsert({
+        where: { nombre: 'Fibra de Polipropileno' },
+        update: {},
+        create: {
             nombre: 'Fibra de Polipropileno',
             marca: 'Generico',
             unidadComercial: 'BOLSA',
@@ -71,8 +79,10 @@ async function main() {
         }
     });
 
-    const matElastomerico = await prisma.material.create({
-        data: {
+    const matElastomerico = await prisma.material.upsert({
+        where: { nombre: 'Impermeabilizante Elastomérico Premium' },
+        update: {},
+        create: {
             nombre: 'Impermeabilizante Elastomérico Premium',
             marca: 'Generico',
             unidadComercial: 'CUÑETE',
@@ -89,12 +99,14 @@ async function main() {
     console.log('⚙️ Creando Plantillas Paramétricas de Ingeniería...');
 
     // 2.1 Remoción de Manto
-    const tplRemocion = await prisma.actividadTemplate.create({
-        data: {
+    const tplRemocion = await prisma.actividadTemplate.upsert({
+        where: { codigo: 'APU-REM-001' },
+        update: {},
+        create: {
             codigo: 'APU-REM-001',
             nombre: 'Remoción de Manto Asfáltico Existente',
             arquetipo: 'AREA',
-            variablesJSON: JSON.stringify([]), // Cadena JSON requerida en el schema
+            variablesJSON: JSON.stringify([]),
             formulaVolumenBase: 'Area',
             rendimientoM2Dia: 40.0,
             categoria: 'DEMOLICION'
@@ -102,8 +114,10 @@ async function main() {
     });
 
     // 2.2 Sobrepiso con Pendiente
-    const tplSobrepiso = await prisma.actividadTemplate.create({
-        data: {
+    const tplSobrepiso = await prisma.actividadTemplate.upsert({
+        where: { codigo: 'APU-SOB-001' },
+        update: {},
+        create: {
             codigo: 'APU-SOB-001',
             nombre: 'Sobrepiso de Nivelación con Aditivos (1% Pendiente)',
             arquetipo: 'VOLUMEN',
@@ -116,18 +130,20 @@ async function main() {
             categoria: 'PREPARACION',
             insumosDinamicos: {
                 create: [
-                    { materialId: matCemento.id, formulaConsumo: 'ResultadoBase * 7 * 1.10' }, // 7 sacos por m3 + 10% desp
-                    { materialId: matArena.id, formulaConsumo: 'ResultadoBase * 1.15' }, // 1 m3 de arena por m3 de mezcla + 15% desp
-                    { materialId: matPlastol.id, formulaConsumo: '(ResultadoBase * 7 * 42.5) * 0.01' }, // 1% del peso del cemento
-                    { materialId: matFibra.id, formulaConsumo: 'ResultadoBase * 0.6' } // 0.6 kg por m3
+                    { materialId: matCemento.id, formulaConsumo: 'ResultadoBase * 7 * 1.10' },
+                    { materialId: matArena.id, formulaConsumo: 'ResultadoBase * 1.15' },
+                    { materialId: matPlastol.id, formulaConsumo: '(ResultadoBase * 7 * 42.5) * 0.01' },
+                    { materialId: matFibra.id, formulaConsumo: 'ResultadoBase * 0.6' }
                 ]
             }
         }
     });
 
     // 2.3 Media Caña
-    const tplMediaCana = await prisma.actividadTemplate.create({
-        data: {
+    const tplMediaCana = await prisma.actividadTemplate.upsert({
+        where: { codigo: 'APU-MED-001' },
+        update: {},
+        create: {
             codigo: 'APU-MED-001',
             nombre: 'Media Caña Perimetral de Mortero',
             arquetipo: 'LINEAL',
@@ -135,7 +151,7 @@ async function main() {
                 { id: 'cateto_cm', label: 'Dimensión del Cateto (cm)', type: 'number' }
             ]),
             formulaVolumenBase: 'Perimetro * ((cateto_cm / 100) * (cateto_cm / 100) / 2)',
-            rendimientoM2Dia: 60.0, // ml por día
+            rendimientoM2Dia: 60.0,
             categoria: 'PREPARACION',
             insumosDinamicos: {
                 create: [
@@ -148,20 +164,21 @@ async function main() {
     });
 
     // 2.4 Impermeabilización Elastomérica
-    const tplElastomerico = await prisma.actividadTemplate.create({
-        data: {
+    const tplElastomerico = await prisma.actividadTemplate.upsert({
+        where: { codigo: 'APU-IMP-001' },
+        update: {},
+        create: {
             codigo: 'APU-IMP-001',
             nombre: 'Sistema de Impermeabilización Elastomérica',
             arquetipo: 'AREA',
             variablesJSON: JSON.stringify([
                 { id: 'manos', label: 'Número de Manos (Capas)', type: 'number' }
             ]),
-            formulaVolumenBase: 'Area', // El ResultadoBase es el Area total
+            formulaVolumenBase: 'Area',
             rendimientoM2Dia: 80.0,
             categoria: 'IMPERMEABILIZACION',
             insumosDinamicos: {
                 create: [
-                    // Consumo: 0.5 Litros por m2 por cada mano + 5% desperdicio
                     { materialId: matElastomerico.id, formulaConsumo: 'ResultadoBase * (0.5 * manos) * 1.05' }
                 ]
             }
@@ -173,49 +190,52 @@ async function main() {
     // ==========================================
     console.log('🏗️ Creando Proyecto Bucarey y asignando tareas...');
 
-    const proyecto = await prisma.proyecto.create({
-        data: {
-            nombre: 'RESIDENCIAS BUCAREY',
-            cliente: 'Junta de Condominio Bucarey',
-            ubicacion: 'Urbanización El Parral',
-            espacios: {
-                create: {
-                    nombre: 'Techo Torre Principal',
-                    area: 100.0, // 100 m2
-                    perimetro: 40.0, // 40 ml
-                    // AQUI ASIGNAMOS LAS TAREAS DINÁMICAS
-                    tareas: {
-                        create: [
-                            {
-                                nombre: '1. Retiro de manto',
-                                duracionDias: 2,
-                                templateId: tplRemocion.id,
-                                valoresDinamicos: JSON.stringify({}) // No necesita variables
-                            },
-                            {
-                                nombre: '2. Vaciado de Sobrepiso',
-                                duracionDias: 4,
-                                templateId: tplSobrepiso.id,
-                                valoresDinamicos: JSON.stringify({ "esp_min": 1, "esp_max": 5 }) // Caída del 1%
-                            },
-                            {
-                                nombre: '3. Ejecución de Media Caña',
-                                duracionDias: 1,
-                                templateId: tplMediaCana.id,
-                                valoresDinamicos: JSON.stringify({ "cateto_cm": 3 }) // Media caña de 3x3 cm
-                            },
-                            {
-                                nombre: '4. Aplicación Elastomérica',
-                                duracionDias: 3,
-                                templateId: tplElastomerico.id,
-                                valoresDinamicos: JSON.stringify({ "manos": 3 }) // 3 capas de producto
-                            }
-                        ]
+    const existingProyecto = await prisma.proyecto.findFirst({ where: { nombre: 'RESIDENCIAS BUCAREY' } });
+    let proyecto: any = existingProyecto;
+    if (!existingProyecto) {
+        proyecto = await prisma.proyecto.create({
+            data: {
+                nombre: 'RESIDENCIAS BUCAREY',
+                cliente: 'Junta de Condominio Bucarey',
+                ubicacion: 'Urbanización El Parral',
+                espacios: {
+                    create: {
+                        nombre: 'Techo Torre Principal',
+                        area: 100.0,
+                        perimetro: 40.0,
+                        tareas: {
+                            create: [
+                                {
+                                    nombre: '1. Retiro de manto',
+                                    duracionDias: 2,
+                                    templateId: tplRemocion.id,
+                                    valoresDinamicos: JSON.stringify({})
+                                },
+                                {
+                                    nombre: '2. Vaciado de Sobrepiso',
+                                    duracionDias: 4,
+                                    templateId: tplSobrepiso.id,
+                                    valoresDinamicos: JSON.stringify({ "esp_min": 1, "esp_max": 5 })
+                                },
+                                {
+                                    nombre: '3. Ejecución de Media Caña',
+                                    duracionDias: 1,
+                                    templateId: tplMediaCana.id,
+                                    valoresDinamicos: JSON.stringify({ "cateto_cm": 3 })
+                                },
+                                {
+                                    nombre: '4. Aplicación Elastomérica',
+                                    duracionDias: 3,
+                                    templateId: tplElastomerico.id,
+                                    valoresDinamicos: JSON.stringify({ "manos": 3 })
+                                }
+                            ]
+                        }
                     }
                 }
             }
-        }
-    });
+        });
+    }
 
     console.log('✅ ¡Seed completado con éxito! El proyecto Bucarey está listo en Supabase.');
 }

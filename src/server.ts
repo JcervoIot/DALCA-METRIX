@@ -53,6 +53,137 @@ async function ensureTemplateToolTable() {
   `);
 }
 
+async function ensureTemplatePersonalTable() {
+  await (prisma as any).$executeRawUnsafe(`
+    CREATE TABLE IF NOT EXISTS "TemplatePersonalRequerido" (
+      "id" TEXT PRIMARY KEY,
+      "templateId" TEXT NOT NULL,
+      "equipo" TEXT NOT NULL,
+      "nivel" TEXT NOT NULL,
+      "cantidad" INTEGER NOT NULL DEFAULT 1,
+      "creadoEn" TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      CONSTRAINT "TemplatePersonalRequerido_templateId_fkey"
+        FOREIGN KEY ("templateId") REFERENCES "ActividadTemplate"("id")
+        ON DELETE CASCADE ON UPDATE CASCADE
+    );
+  `);
+
+  await (prisma as any).$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "TemplatePersonalRequerido_templateId_equipo_nivel_key"
+    ON "TemplatePersonalRequerido"("templateId", "equipo", "nivel");
+  `);
+}
+
+async function ensurePersonalCarnetInfrastructure() {
+  await (prisma as any).$executeRawUnsafe(`
+    ALTER TABLE "Personal"
+    ADD COLUMN IF NOT EXISTS "carnet" TEXT;
+  `);
+
+  await (prisma as any).$executeRawUnsafe(`
+    CREATE SEQUENCE IF NOT EXISTS personal_carnet_seq START WITH 1 INCREMENT BY 1;
+  `);
+
+  await (prisma as any).$executeRawUnsafe(`
+    SELECT setval(
+      'personal_carnet_seq',
+      GREATEST(
+        (
+          SELECT COALESCE(MAX(CAST(SUBSTRING("carnet" FROM 5) AS INTEGER)), 0)
+          FROM "Personal"
+          WHERE "carnet" ~ '^DCS-[0-9]+$'
+        ),
+        1
+      ),
+      true
+    );
+  `);
+
+  await (prisma as any).$executeRawUnsafe(`
+    UPDATE "Personal"
+    SET "carnet" = 'DCS-' || LPAD(nextval('personal_carnet_seq')::text, 4, '0')
+    WHERE "carnet" IS NULL OR TRIM("carnet") = '';
+  `);
+
+  await (prisma as any).$executeRawUnsafe(`
+    CREATE UNIQUE INDEX IF NOT EXISTS "Personal_carnet_key"
+    ON "Personal" ("carnet");
+  `);
+}
+
+function normalizeCarnetInput(rawCarnet: unknown) {
+  const text = String(rawCarnet || "").trim().toUpperCase();
+  if (!text) return "";
+  const match = text.match(/^DCS-(\d+)$/);
+  if (!match) return "";
+  return `DCS-${match[1].padStart(4, "0")}`;
+}
+
+async function listPersonalRows(db: any, personalId?: string) {
+  const hasIdFilter = typeof personalId === "string" && personalId.trim().length > 0;
+  const rows = hasIdFilter
+    ? await db.$queryRawUnsafe(
+        `SELECT
+          p."id",
+          p."nombre",
+          p."equipo",
+          p."nivel",
+          p."especialidadId",
+          p."certificacion",
+          p."puntuacion",
+          p."costoDia",
+          p."disponible",
+          p."carnet",
+          e."id" AS "especialidad_id",
+          e."nombre" AS "especialidad_nombre",
+          e."sector" AS "especialidad_sector"
+        FROM "Personal" p
+        LEFT JOIN "Especialidad" e ON e."id" = p."especialidadId"
+        WHERE p."id" = $1
+        ORDER BY p."nombre" ASC`,
+        personalId
+      )
+    : await db.$queryRawUnsafe(
+        `SELECT
+          p."id",
+          p."nombre",
+          p."equipo",
+          p."nivel",
+          p."especialidadId",
+          p."certificacion",
+          p."puntuacion",
+          p."costoDia",
+          p."disponible",
+          p."carnet",
+          e."id" AS "especialidad_id",
+          e."nombre" AS "especialidad_nombre",
+          e."sector" AS "especialidad_sector"
+        FROM "Personal" p
+        LEFT JOIN "Especialidad" e ON e."id" = p."especialidadId"
+        ORDER BY p."nombre" ASC`
+      );
+
+  return (rows || []).map((row: any) => ({
+    id: String(row?.id || ""),
+    nombre: String(row?.nombre || ""),
+    equipo: String(row?.equipo || "OPERATIVO"),
+    nivel: String(row?.nivel || "JOURNEYMAN"),
+    especialidadId: row?.especialidadId ? String(row.especialidadId) : null,
+    certificacion: row?.certificacion ? String(row.certificacion) : null,
+    puntuacion: Number(row?.puntuacion || 0),
+    costoDia: Number(row?.costoDia || 0),
+    disponible: Boolean(row?.disponible),
+    carnet: row?.carnet ? String(row.carnet) : "",
+    especialidad: row?.especialidad_id
+      ? {
+          id: String(row.especialidad_id),
+          nombre: String(row.especialidad_nombre || ""),
+          sector: row?.especialidad_sector ? String(row.especialidad_sector) : null,
+        }
+      : null,
+  }));
+}
+
 async function ensureTemplateSupplyColumns() {
   await (prisma as any).$executeRawUnsafe(`
     ALTER TABLE "templates_insumos"
@@ -837,7 +968,11 @@ async function ensureExpertMvpCore() {
   await (prisma as any).$executeRawUnsafe(`
     ALTER TABLE "AsignacionRecurso"
     ADD COLUMN IF NOT EXISTS "source" TEXT NOT NULL DEFAULT 'MANUAL',
-    ADD COLUMN IF NOT EXISTS "traceId" TEXT;
+    ADD COLUMN IF NOT EXISTS "traceId" TEXT,
+    ADD COLUMN IF NOT EXISTS "cantidadTeorica" DOUBLE PRECISION,
+    ADD COLUMN IF NOT EXISTS "unidadTeorica" TEXT,
+    ADD COLUMN IF NOT EXISTS "cantidadComercial" DOUBLE PRECISION,
+    ADD COLUMN IF NOT EXISTS "unidadComercial" TEXT;
   `);
 
   await (prisma as any).$executeRawUnsafe(`
@@ -2078,6 +2213,53 @@ async function replaceTemplateTools(templateId: string, herramientasMinimas: any
   }
 }
 
+async function getTemplatePersonal(templateId: string) {
+  const rows: any[] = await (prisma as any).$queryRawUnsafe(
+        `SELECT tp."id", tp."templateId", tp."equipo", tp."nivel", tp."cantidad"
+     FROM "TemplatePersonalRequerido" tp
+     WHERE tp."templateId" = $1
+     ORDER BY tp."equipo" ASC, tp."nivel" ASC`,
+    templateId
+  );
+
+  return rows.map((row: any) => ({
+    id: String(row.id),
+    templateId: String(row.templateId),
+    equipo: String(row.equipo || '').toUpperCase(),
+    nivel: String(row.nivel || '').toUpperCase(),
+    cantidad: Math.max(1, Number(row?.cantidad ?? 1)),
+  }));
+}
+
+async function replaceTemplatePersonal(templateId: string, personalRequerido: any[]) {
+  await (prisma as any).$executeRawUnsafe(
+    `DELETE FROM "TemplatePersonalRequerido" WHERE "templateId" = $1`,
+    templateId
+  );
+
+  const rows = Array.isArray(personalRequerido) ? personalRequerido : [];
+
+  for (const row of rows) {
+    const equipo = String(row?.equipo || "").trim().toUpperCase();
+    const nivel = String(row?.nivel || "").trim().toUpperCase();
+    if (!equipo || !nivel) continue;
+
+    const cantidad = Math.max(1, Math.floor(Number(row?.cantidad || 1)));
+
+    await (prisma as any).$executeRawUnsafe(
+      `INSERT INTO "TemplatePersonalRequerido" ("id", "templateId", "equipo", "nivel", "cantidad")
+       VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT ("templateId", "equipo", "nivel")
+       DO UPDATE SET "cantidad" = EXCLUDED."cantidad"`,
+      randomUUID(),
+      templateId,
+      equipo,
+      nivel,
+      cantidad
+    );
+  }
+}
+
 function normalizeTemplateForUi(template: any) {
   if (!template) return template;
 
@@ -2104,6 +2286,7 @@ function normalizeTemplateForUi(template: any) {
 
   return {
     ...template,
+    unidadResultado: template?.unidadResultado || inferTemplateResultUnit(template?.arquetipo),
     materiales,
     equipos,
     consumibles,
@@ -2238,6 +2421,282 @@ function normalizeTipoRendimiento(value: any): string {
   const allowed = ["M2_UNIDAD", "ML_UNIDAD", "M3_UNIDAD", "DOSIS_CEMENTO_PCT", "MANUAL"];
   const normalized = (value || "").toString().trim().toUpperCase();
   return allowed.includes(normalized) ? normalized : "M2_UNIDAD";
+}
+
+function normalizeTemplateVariableKey(value: any): string {
+  return (value || "")
+    .toString()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+}
+
+function normalizeTemplateArquetipo(value: any): string {
+  const raw = (value || "").toString().trim().toUpperCase();
+  const map: Record<string, string> = {
+    AREA: "AREA",
+    M2: "AREA",
+    M2_UNIDAD: "AREA",
+    SUPERFICIAL: "AREA",
+    VOLUMEN: "VOLUMEN",
+    M3: "VOLUMEN",
+    M3_UNIDAD: "VOLUMEN",
+    CUBICO: "VOLUMEN",
+    LINEAL: "LINEAL",
+    ML: "LINEAL",
+    METRO_LINEAL: "LINEAL",
+    UNIDAD: "UNIDAD",
+    UNITARIO: "UNIDAD",
+    GLOBAL: "GLOBAL",
+    FIJO: "GLOBAL",
+  };
+
+  return map[raw] || "AREA";
+}
+
+function inferTemplateResultUnit(arquetipo: any): string {
+  const normalized = normalizeTemplateArquetipo(arquetipo);
+  if (normalized === "VOLUMEN") return "m3";
+  if (normalized === "LINEAL") return "ml";
+  if (normalized === "UNIDAD") return "und";
+  if (normalized === "GLOBAL") return "und";
+  return "m2";
+}
+
+function looksLikeGenericBaseFormula(formulaValue: any): boolean {
+  const normalized = String(formulaValue || "")
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, "")
+    .replace(/_/g, "");
+
+  return (
+    !normalized ||
+    normalized === "RESULTADOBASE" ||
+    normalized === "AREA" ||
+    normalized === "PERIMETRO" ||
+    normalized === "VOLUMEN"
+  );
+}
+
+function validateTemplateSupplyMeasurementCoherence(params: {
+  arquetipo: any;
+  insumosDinamicos: any[];
+  materialById: Map<string, any>;
+}): string[] {
+  const { arquetipo, insumosDinamicos, materialById } = params;
+  const errors: string[] = [];
+  const normalizedArquetipo = normalizeTemplateArquetipo(arquetipo);
+
+  const supplyRows = Array.isArray(insumosDinamicos) ? insumosDinamicos : [];
+
+  const hasCementoMaterialInTemplate = supplyRows.some((row: any) => {
+    const materialId = String(row?.materialId || row?.material?.id || "").trim();
+    const material = row?.material || materialById.get(materialId);
+    const name = normalizeMaterialName(material?.nombre || "");
+    return name.includes("cemento");
+  });
+
+  for (const row of supplyRows) {
+    const materialId = String(row?.materialId || row?.material?.id || "").trim();
+    if (!materialId) continue;
+
+    const material = row?.material || materialById.get(materialId);
+    if (!material) continue;
+
+    const materialName = String(material?.nombre || materialId);
+    const tipoRendimiento = normalizeTipoRendimiento(material?.tipoRendimiento);
+    const rendimiento = Number(material?.rendimientoTeorico || 0);
+    const formulaConsumo = String(row?.formulaConsumo || "ResultadoBase").trim() || "ResultadoBase";
+
+    if (tipoRendimiento !== "MANUAL" && (!Number.isFinite(rendimiento) || rendimiento <= 0)) {
+      errors.push(`El insumo ${materialName} requiere rendimiento teórico > 0 para tipo ${tipoRendimiento}.`);
+      continue;
+    }
+
+    const isGeneric = looksLikeGenericBaseFormula(formulaConsumo);
+    const tokens = extractFormulaTokens(formulaConsumo).map((token) => normalizeTemplateVariableKey(token));
+    const hasVolumetricSignal =
+      tokens.includes("volumen") ||
+      tokens.includes("m3") ||
+      tokens.includes("resultadobase") ||
+      tokens.some((token) => token.includes("espesor")) ||
+      tokens.includes("esp_min") ||
+      tokens.includes("esp_max");
+
+    if (tipoRendimiento === "M3_UNIDAD") {
+      if (isGeneric && normalizedArquetipo !== "VOLUMEN") {
+        errors.push(
+          `Insumo ${materialName} (M3_UNIDAD) no es coherente con arquetipo ${normalizedArquetipo} usando fórmula genérica (${formulaConsumo}).`
+        );
+      } else if (!isGeneric && !hasVolumetricSignal && normalizedArquetipo !== "VOLUMEN") {
+        errors.push(
+          `Insumo ${materialName} (M3_UNIDAD) requiere señal volumétrica en fórmula de consumo o arquetipo VOLUMEN.`
+        );
+      }
+    }
+
+    if (tipoRendimiento === "DOSIS_CEMENTO_PCT") {
+      const hasCementoToken = tokens.includes("cementokg") || tokens.includes("cemento_kg") || tokens.includes("cemento");
+      if (!hasCementoToken && !hasCementoMaterialInTemplate) {
+        errors.push(
+          `Insumo ${materialName} (DOSIS_CEMENTO_PCT) requiere referencia a cemento (token CementoKg/cemento) o un insumo de cemento en la plantilla.`
+        );
+      }
+    }
+  }
+
+  return errors;
+}
+
+async function getMaterialsSnapshotByIds(materialIds: string[]): Promise<Map<string, any>> {
+  const ids = Array.from(new Set((materialIds || []).map((id) => String(id || "").trim()).filter(Boolean)));
+  if (!ids.length) return new Map<string, any>();
+
+  const rows = await (prisma as any).material.findMany({
+    where: { id: { in: ids } },
+    select: {
+      id: true,
+      nombre: true,
+      tipoRendimiento: true,
+      rendimientoTeorico: true,
+      unidadComercial: true,
+      unidadMedida: true,
+    },
+  });
+
+  const byId = new Map<string, any>();
+  rows.forEach((row: any) => byId.set(String(row.id), row));
+  return byId;
+}
+
+function extractFormulaTokens(formula: any): string[] {
+  const expression = (formula || "").toString();
+  const matches = expression.match(/[A-Za-z_][A-Za-z0-9_]*/g) || [];
+  return Array.from(new Set(matches));
+}
+
+function parseTemplateVariablesPayload(raw: any): Array<{ id: string; key: string }> {
+  if (!raw) return [];
+
+  let parsed = raw;
+  if (typeof raw === "string") {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return [];
+    }
+  }
+
+  if (!Array.isArray(parsed)) return [];
+
+  return parsed
+    .filter((item: any) => item && typeof item.id === "string" && item.id.trim())
+    .map((item: any) => {
+      const id = String(item.id || "").trim();
+      return {
+        id,
+        key: normalizeTemplateVariableKey(id),
+      };
+    })
+    .filter((item: any) => !!item.key);
+}
+
+function validateTemplateMasterFormula(params: {
+  arquetipo: string;
+  formulaVolumenBase: any;
+  variablesJSON: any;
+}): string[] {
+  const { arquetipo, formulaVolumenBase, variablesJSON } = params;
+  const formula = (formulaVolumenBase || "").toString().trim();
+  const errors: string[] = [];
+
+  if (!formula) {
+    errors.push("La formula maestra es obligatoria.");
+    return errors;
+  }
+
+  const parsedVariables = parseTemplateVariablesPayload(variablesJSON);
+  const declaredVariableKeys = new Set<string>(
+    parsedVariables.flatMap((variable) => [variable.id, variable.key, normalizeTemplateVariableKey(variable.id)])
+  );
+
+  const ignoredTokens = new Set([
+    "Math", "PI", "E",
+    "abs", "sqrt", "pow", "round", "floor", "ceil", "min", "max",
+    "sin", "cos", "tan", "log", "exp",
+  ]);
+
+  const builtInTokens = new Set([
+    "Area", "Perimetro", "Largo", "Ancho", "Volumen", "ResultadoBase",
+    "area", "perimetro", "largo", "ancho", "volumen", "resultadobase",
+  ]);
+
+  const aliasMap: Record<string, string[]> = {
+    esp_min: ["espesor_minimo", "espesor_min"],
+    espesor_minimo: ["esp_min", "espesor_min"],
+    espesor_min: ["esp_min", "espesor_minimo"],
+    esp_max: ["espesor_maximo", "espesor_max"],
+    espesor_maximo: ["esp_max", "espesor_max"],
+    espesor_max: ["esp_max", "espesor_maximo"],
+  };
+
+  const isResolvedToken = (token: string): boolean => {
+    if (ignoredTokens.has(token)) return true;
+    if (builtInTokens.has(token)) return true;
+
+    const normalized = normalizeTemplateVariableKey(token);
+    if (!normalized) return true;
+    if (builtInTokens.has(normalized)) return true;
+    if (declaredVariableKeys.has(token) || declaredVariableKeys.has(normalized)) return true;
+
+    const aliases = [...(aliasMap[token] || []), ...(aliasMap[normalized] || [])];
+    for (const alias of aliases) {
+      const normalizedAlias = normalizeTemplateVariableKey(alias);
+      if (declaredVariableKeys.has(alias) || declaredVariableKeys.has(normalizedAlias)) return true;
+    }
+
+    return false;
+  };
+
+  const tokens = extractFormulaTokens(formula);
+  const unresolved = tokens.filter((token) => !isResolvedToken(token));
+  if (unresolved.length > 0) {
+    errors.push(`Variables no resueltas en formula maestra: ${Array.from(new Set(unresolved)).join(", ")}.`);
+  }
+
+  const normalizedArquetipo = normalizeTemplateArquetipo(arquetipo);
+  const normalizedTokens = tokens.map((token) => normalizeTemplateVariableKey(token));
+
+  if (normalizedArquetipo === "AREA") {
+    if (!normalizedTokens.includes("area")) {
+      errors.push("Arquetipo AREA requiere que la formula use la variable Area.");
+    }
+  }
+
+  if (normalizedArquetipo === "LINEAL") {
+    if (!normalizedTokens.includes("perimetro") && !normalizedTokens.includes("largo")) {
+      errors.push("Arquetipo LINEAL requiere Perimetro o Largo en la formula.");
+    }
+  }
+
+  if (normalizedArquetipo === "VOLUMEN") {
+    const hasVolumeSignal =
+      normalizedTokens.includes("volumen") ||
+      normalizedTokens.includes("area") ||
+      normalizedTokens.some((token) => token.includes("espesor")) ||
+      normalizedTokens.includes("esp_min") ||
+      normalizedTokens.includes("esp_max");
+
+    if (!hasVolumeSignal) {
+      errors.push("Arquetipo VOLUMEN requiere una formula con volumen, area o variable de espesor.");
+    }
+  }
+
+  return errors;
 }
 
 function normalizeTipoInsumo(value: any): string {
@@ -2691,6 +3150,25 @@ function toScopePascalCase(value: string): string {
     .join("");
 }
 
+function applyLegacyBaseAliases(scope: Record<string, number>) {
+  const aliases: Array<[string, string]> = [
+    ["esp_min", "espesor_minimo"],
+    ["espesor_minimo", "esp_min"],
+    ["esp_max", "espesor_max"],
+    ["espesor_max", "esp_max"],
+    ["espesor_min", "esp_min"],
+    ["espesor_min", "espesor_minimo"],
+  ];
+
+  for (const [target, source] of aliases) {
+    if (Number.isFinite(scope[target])) continue;
+    const sourceValue = Number(scope[source]);
+    if (Number.isFinite(sourceValue)) {
+      scope[target] = sourceValue;
+    }
+  }
+}
+
 function registerMaterialInScope(
   scope: Record<string, number>,
   material: { id?: string; nombre?: string } | undefined,
@@ -2778,16 +3256,17 @@ async function syncTaskAssignments(
     traceId?: string | null;
   }
 ) {
-  const evaluateFormulaUnsafe = (formula: string, scope: Record<string, number>): number => {
+  const evaluateFormulaUnsafe = (formula: string, scope: Record<string, number>, fallback?: number): number => {
     const expression = (formula || "").toString().trim();
-    if (!expression) return Number(scope.Area || 0);
+    const safeFallback = Number.isFinite(Number(fallback)) ? Number(fallback) : Number(scope.Area || 0);
+    if (!expression) return safeFallback;
 
     try {
       const fn = new Function("scope", `with (scope) { return (${expression}); }`);
       const value = Number(fn(scope));
-      return Number.isFinite(value) ? value : Number(scope.Area || 0);
+      return Number.isFinite(value) ? value : safeFallback;
     } catch {
-      return Number(scope.Area || 0);
+      return safeFallback;
     }
   };
 
@@ -2816,8 +3295,11 @@ async function syncTaskAssignments(
       const numeric = Number(value);
       if (Number.isFinite(numeric)) {
         scope[key] = numeric;
+        scope[normalizeMaterialScopeKey(key)] = numeric;
       }
     }
+
+    applyLegacyBaseAliases(scope);
 
     if (!context?.templateId) return { baseQuantity: Number(scope.Area || 0), scope };
 
@@ -2827,10 +3309,14 @@ async function syncTaskAssignments(
     });
 
     if (!template?.formulaVolumenBase) return { baseQuantity: Number(scope.Area || 0), scope };
-    return { baseQuantity: evaluateFormulaUnsafe(template.formulaVolumenBase, scope), scope };
+    return { baseQuantity: evaluateFormulaUnsafe(template.formulaVolumenBase, scope, 0), scope };
   };
 
   const { baseQuantity, scope } = await computeBaseQuantity();
+  scope.ResultadoBase = Number.isFinite(baseQuantity) ? Number(baseQuantity) : 0;
+  scope.resultado_base = scope.ResultadoBase;
+  scope.Volumen = scope.ResultadoBase;
+  scope.volumen = scope.ResultadoBase;
 
   const overlayExpertMode = String(context?.source || "").toUpperCase() === "EXPERTO";
   if (!overlayExpertMode) {
@@ -2910,16 +3396,20 @@ async function syncTaskAssignments(
 
       await (prisma as any).$executeRawUnsafe(
         `INSERT INTO "AsignacionRecurso"
-           ("id", "tareaId", "materialId", "cantidad", "costoUnitario", "source", "traceId")
+           ("id", "tareaId", "materialId", "cantidad", "costoUnitario", "source", "traceId", "cantidadTeorica", "unidadTeorica", "cantidadComercial", "unidadComercial")
          VALUES
-           ($1, $2, $3, $4, $5, $6, $7)`,
+           ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
         randomUUID(),
         tareaId,
         materialId,
         Number(cantidadReal),
         0,
         "TEMPLATE",
-        null
+        null,
+        Number(cantidadTeorica),
+        material?.unidadMedida || material?.unidadComercial || "UND",
+        Number(cantidadReal),
+        unidad
       );
     }
   }
@@ -3008,16 +3498,20 @@ async function syncTaskAssignments(
 
       await (prisma as any).$executeRawUnsafe(
         `INSERT INTO "AsignacionRecurso"
-           ("id", "tareaId", "materialId", "cantidad", "costoUnitario", "source", "traceId")
+           ("id", "tareaId", "materialId", "cantidad", "costoUnitario", "source", "traceId", "cantidadTeorica", "unidadTeorica", "cantidadComercial", "unidadComercial")
          VALUES
-           ($1, $2, $3, $4, $5, $6, $7)`,
+           ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
         randomUUID(),
         tareaId,
         recursoId,
         Number(cantidad),
         0,
         source,
-        traceId
+        traceId,
+        Number(cantidad),
+        material?.unidadMedida || material?.unidadComercial || "UND",
+        Number(cantidad),
+        material?.unidadComercial || material?.unidadMedida || "UND"
       );
 
       registerMaterialInScope(
@@ -3049,16 +3543,20 @@ async function syncTaskAssignments(
 
       await (prisma as any).$executeRawUnsafe(
         `INSERT INTO "AsignacionRecurso"
-           ("id", "tareaId", "equipoId", "cantidad", "costoUnitario", "source", "traceId")
+           ("id", "tareaId", "equipoId", "cantidad", "costoUnitario", "source", "traceId", "cantidadTeorica", "unidadTeorica", "cantidadComercial", "unidadComercial")
          VALUES
-           ($1, $2, $3, $4, $5, $6, $7)`,
+           ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
         randomUUID(),
         tareaId,
         recursoId,
         Number(cantidad),
         Number(equipo?.costoDia || 0),
         source,
-        traceId
+        traceId,
+        Number(cantidad),
+        "UND",
+        Number(cantidad),
+        "UND"
       );
     }
   }
@@ -3419,9 +3917,11 @@ app.get("/api/templates", async (req, res) => {
     const withTools = await Promise.all(
       templates.map(async (template: any) => {
         const herramientasMinimas = await getTemplateTools(String(template.id));
+        const personalRequerido = await getTemplatePersonal(String(template.id));
         return normalizeTemplateForUi({
           ...template,
           herramientasMinimas,
+          personalRequerido,
         });
       })
     );
@@ -3445,11 +3945,38 @@ app.post("/api/templates", async (req, res) => {
       rendimientoM2Dia,
       insumosDinamicos,
       herramientasMinimas,
+      personalRequerido,
+      personalMinimo,
     } = req.body;
+    const normalizedArquetipo = normalizeTemplateArquetipo(arquetipo);
+    const formulaValue = formulaVolumenBase || "Area";
+
+    const formulaErrors = validateTemplateMasterFormula({
+      arquetipo: normalizedArquetipo,
+      formulaVolumenBase: formulaValue,
+      variablesJSON,
+    });
+    if (formulaErrors.length > 0) {
+      return res.status(400).json({
+        error: "Validacion de formula maestra fallida",
+        details: formulaErrors,
+      });
+    }
+
     console.log(`📝 Solicitud de nueva plantilla: ${nombre} (${categoria})`);
 
     validateTemplateSupplyDependencies(insumosDinamicos);
     await validateTemplateSupplyMaterialsAvailable(insumosDinamicos);
+
+    const createSupplyRows = Array.isArray(insumosDinamicos) ? insumosDinamicos : [];
+    const createMaterialById = await getMaterialsSnapshotByIds(
+      createSupplyRows.map((row: any) => String(row?.materialId || "").trim())
+    );
+    const createMeasurementWarnings = validateTemplateSupplyMeasurementCoherence({
+      arquetipo: normalizedArquetipo,
+      insumosDinamicos: createSupplyRows,
+      materialById: createMaterialById,
+    });
 
     // Generar código automático robusto
     const categoriaCode = categoria
@@ -3480,12 +4007,12 @@ app.post("/api/templates", async (req, res) => {
         nombre,
         descripcion,
         categoria: categoria || null,
-        arquetipo: arquetipo || "AREA",
+        arquetipo: normalizedArquetipo,
         variablesJSON:
           typeof variablesJSON === "string"
             ? variablesJSON
             : JSON.stringify(variablesJSON || []),
-        formulaVolumenBase: formulaVolumenBase || "Area",
+        formulaVolumenBase: formulaValue,
         rendimientoM2Dia: rendimientoM2Dia ? Number(rendimientoM2Dia) : 1.0,
         insumosDinamicos: {
           create: Array.isArray(insumosDinamicos)
@@ -3505,7 +4032,12 @@ app.post("/api/templates", async (req, res) => {
     });
 
     await replaceTemplateTools(String(template.id), herramientasMinimas);
+    await replaceTemplatePersonal(
+      String(template.id),
+      Array.isArray(personalRequerido) ? personalRequerido : (Array.isArray(personalMinimo) ? personalMinimo : [])
+    );
     const herramientasGuardadas = await getTemplateTools(String(template.id));
+    const personalGuardado = await getTemplatePersonal(String(template.id));
 
     console.log(`✅ Plantilla creada ID: ${template.id}`);
 
@@ -3513,9 +4045,9 @@ app.post("/api/templates", async (req, res) => {
       nombre,
       descripcion,
       categoria,
-      arquetipo,
-      variableVinculada: arquetipo,
-      formulaBase: formulaVolumenBase,
+      arquetipo: normalizedArquetipo,
+      variableVinculada: normalizedArquetipo,
+      formulaBase: formulaValue,
       parametros: typeof variablesJSON === "string" ? JSON.parse(variablesJSON || "{}") : variablesJSON,
       creadoPor: req.body?.creadoPor || null,
     });
@@ -3524,8 +4056,10 @@ app.post("/api/templates", async (req, res) => {
       ...normalizeTemplateForUi({
         ...template,
         herramientasMinimas: herramientasGuardadas,
+        personalRequerido: personalGuardado,
       }),
       version: versionInfo,
+      warnings: createMeasurementWarnings,
     });
   } catch (e: any) {
     console.error("❌ ERROR API /templates:", e);
@@ -3547,6 +4081,8 @@ app.put("/api/templates/:id", async (req, res) => {
       rendimientoM2Dia,
       insumosDinamicos,
       herramientasMinimas,
+      personalRequerido,
+      personalMinimo,
     } = req.body;
 
     validateTemplateSupplyDependencies(insumosDinamicos);
@@ -3555,6 +4091,32 @@ app.put("/api/templates/:id", async (req, res) => {
     const existing = await (prisma as any).actividadTemplate.findUnique({ where: { id } });
     if (!existing) {
       return res.status(404).json({ error: "Plantilla no encontrada" });
+    }
+
+    const normalizedArquetipo = normalizeTemplateArquetipo(arquetipo || existing.arquetipo);
+    const formulaValue = formulaVolumenBase || existing.formulaVolumenBase || "Area";
+    const effectiveVariables = variablesJSON !== undefined ? variablesJSON : existing.variablesJSON;
+
+    const updateSupplyRows = Array.isArray(insumosDinamicos) ? insumosDinamicos : [];
+    const updateMaterialById = await getMaterialsSnapshotByIds(
+      updateSupplyRows.map((row: any) => String(row?.materialId || "").trim())
+    );
+    const updateMeasurementWarnings = validateTemplateSupplyMeasurementCoherence({
+      arquetipo: normalizedArquetipo,
+      insumosDinamicos: updateSupplyRows,
+      materialById: updateMaterialById,
+    });
+
+    const formulaErrors = validateTemplateMasterFormula({
+      arquetipo: normalizedArquetipo,
+      formulaVolumenBase: formulaValue,
+      variablesJSON: effectiveVariables,
+    });
+    if (formulaErrors.length > 0) {
+      return res.status(400).json({
+        error: "Validacion de formula maestra fallida",
+        details: formulaErrors,
+      });
     }
 
     const updated = await (prisma as any).$transaction(async (tx: any) => {
@@ -3566,12 +4128,12 @@ app.put("/api/templates/:id", async (req, res) => {
           nombre,
           descripcion,
           categoria: categoria || null,
-          arquetipo: arquetipo || existing.arquetipo,
+          arquetipo: normalizedArquetipo,
           variablesJSON:
             typeof variablesJSON === "string"
               ? variablesJSON
               : JSON.stringify(variablesJSON || []),
-          formulaVolumenBase: formulaVolumenBase || existing.formulaVolumenBase || "Area",
+          formulaVolumenBase: formulaValue,
           rendimientoM2Dia: rendimientoM2Dia ? Number(rendimientoM2Dia) : existing.rendimientoM2Dia,
           insumosDinamicos: {
             create: Array.isArray(insumosDinamicos)
@@ -3596,9 +4158,17 @@ app.put("/api/templates/:id", async (req, res) => {
     });
 
     await replaceTemplateTools(String(id), herramientasMinimas);
+    await replaceTemplatePersonal(
+      String(id),
+      Array.isArray(personalRequerido) ? personalRequerido : (Array.isArray(personalMinimo) ? personalMinimo : [])
+    );
     const herramientasGuardadas = await getTemplateTools(String(id));
+    const personalGuardado = await getTemplatePersonal(String(id));
 
-    res.json(normalizeTemplateForUi({ ...updated, herramientasMinimas: herramientasGuardadas }));
+    res.json({
+      ...normalizeTemplateForUi({ ...updated, herramientasMinimas: herramientasGuardadas, personalRequerido: personalGuardado }),
+      warnings: updateMeasurementWarnings,
+    });
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
@@ -5156,9 +5726,7 @@ app.delete("/api/equipment/:id", async (req, res) => {
 // 7. List Personal (Staff)
 app.get("/api/personal", async (req, res) => {
   try {
-    const personal = await (prisma as any).personal.findMany({
-      include: { especialidad: true },
-    });
+    const personal = await listPersonalRows(prisma as any);
     res.json(personal);
   } catch (e: any) {
     res.status(500).json({ error: e.message });
@@ -5170,6 +5738,7 @@ app.post("/api/personal", async (req, res) => {
   try {
     const {
       nombre,
+      carnet,
       equipo,
       nivel,
       especialidadId,
@@ -5177,19 +5746,78 @@ app.post("/api/personal", async (req, res) => {
       puntuacion,
       costoDia,
     } = req.body;
-    const p = await (prisma as any).personal.create({
-      data: {
-        nombre,
-        equipo, // GESTION, SUPERVISION, OPERATIVO
-        nivel: nivel || "JOURNEYMAN",
-        especialidadId,
-        certificacion,
-        puntuacion: Number(puntuacion || 5),
-        costoDia: Number(costoDia || 0),
-      },
-      include: { especialidad: true },
+    const cleanNombre = String(nombre || "").trim();
+    if (!cleanNombre) {
+      return res.status(400).json({ error: "El nombre es obligatorio" });
+    }
+
+    const cleanEquipo = String(equipo || "OPERATIVO").trim().toUpperCase() || "OPERATIVO";
+    const cleanNivel = String(nivel || "JOURNEYMAN").trim().toUpperCase() || "JOURNEYMAN";
+    const cleanCertificacion = certificacion ? String(certificacion).trim() : null;
+    const cleanEspecialidadId = especialidadId ? String(especialidadId).trim() : null;
+    const carnetFromRequest = normalizeCarnetInput(carnet);
+
+    const txResult = await (prisma as any).$transaction(async (tx: any) => {
+      let finalCarnet = carnetFromRequest;
+      if (!finalCarnet) {
+        const seqRows = await tx.$queryRawUnsafe(
+          `SELECT nextval('personal_carnet_seq')::BIGINT AS seq`
+        );
+        const seq = Number(seqRows?.[0]?.seq || 1);
+        finalCarnet = `DCS-${String(seq).padStart(4, "0")}`;
+      } else {
+        const parsed = Number(finalCarnet.replace("DCS-", ""));
+        if (Number.isFinite(parsed) && parsed > 0) {
+          await tx.$executeRawUnsafe(
+            `SELECT setval('personal_carnet_seq', GREATEST((SELECT last_value FROM personal_carnet_seq), $1), true)`,
+            parsed
+          );
+        }
+      }
+
+      const inserted = await tx.$queryRawUnsafe(
+        `INSERT INTO "Personal" (
+          "id",
+          "nombre",
+          "carnet",
+          "equipo",
+          "nivel",
+          "especialidadId",
+          "certificacion",
+          "puntuacion",
+          "costoDia",
+          "disponible"
+        ) VALUES (
+          $1,
+          $2,
+          $3,
+          $4,
+          $5,
+          $6,
+          $7,
+          $8,
+          $9,
+          true
+        )
+        RETURNING "id"`,
+        randomUUID(),
+        cleanNombre,
+        finalCarnet,
+        cleanEquipo,
+        cleanNivel,
+        cleanEspecialidadId,
+        cleanCertificacion,
+        Number(puntuacion || 5),
+        Number(costoDia || 0)
+      );
+
+      return {
+        id: String(inserted?.[0]?.id || ""),
+      };
     });
-    res.json(p);
+
+    const createdRows = await listPersonalRows(prisma as any, txResult.id);
+    res.json(createdRows[0] || null);
   } catch (e: any) {
     res.status(500).json({ error: e.message });
   }
@@ -6140,6 +6768,33 @@ app.post("/api/spaces/:id/tasks", async (req, res) => {
         .replace(/^_+|_+$/g, "");
     };
 
+    const resolveDynamicVariableValueForCreate = (values: Record<string, any>, variableId: string) => {
+      const directValue = values?.[variableId];
+      if (directValue !== undefined && directValue !== null && directValue !== "") return directValue;
+
+      const normalizedId = normalizeVariableKey(variableId);
+      const normalizedValue = values?.[normalizedId];
+      if (normalizedValue !== undefined && normalizedValue !== null && normalizedValue !== "") return normalizedValue;
+
+      const aliases: Record<string, string[]> = {
+        esp_min: ["espesor_minimo", "espesor_min", "espMin", "espesorMinimo"],
+        esp_max: ["espesor_max", "espMax", "espesorMax"],
+        espesor_minimo: ["esp_min", "espesor_min", "espMin", "espesorMinimo"],
+        espesor_max: ["esp_max", "espMax", "espesorMax"],
+      };
+
+      const aliasKeys = aliases[normalizedId] || [];
+      for (const aliasKey of aliasKeys) {
+        const aliasDirect = values?.[aliasKey];
+        if (aliasDirect !== undefined && aliasDirect !== null && aliasDirect !== "") return aliasDirect;
+
+        const aliasNormalized = values?.[normalizeVariableKey(aliasKey)];
+        if (aliasNormalized !== undefined && aliasNormalized !== null && aliasNormalized !== "") return aliasNormalized;
+      }
+
+      return undefined;
+    };
+
     const parsedValoresDinamicos =
       typeof valoresDinamicos === "string"
         ? JSON.parse(valoresDinamicos || "{}")
@@ -6156,7 +6811,29 @@ app.post("/api/spaces/:id/tasks", async (req, res) => {
     if (templateId) {
       const template = await (prisma as any).actividadTemplate.findUnique({
         where: { id: templateId },
-        select: { id: true, nombre: true, variablesJSON: true },
+        select: {
+          id: true,
+          nombre: true,
+          variablesJSON: true,
+          arquetipo: true,
+          formulaVolumenBase: true,
+          insumosDinamicos: {
+            select: {
+              materialId: true,
+              formulaConsumo: true,
+              material: {
+                select: {
+                  id: true,
+                  nombre: true,
+                  tipoRendimiento: true,
+                  rendimientoTeorico: true,
+                  unidadComercial: true,
+                  unidadMedida: true,
+                },
+              },
+            },
+          },
+        },
       });
 
       if (!template) {
@@ -6179,9 +6856,7 @@ app.post("/api/spaces/:id/tasks", async (req, res) => {
       }
 
       const missingVars = requiredVars.filter((varId) => {
-        const valueById = parsedValoresDinamicos?.[varId];
-        const valueByNormalized = parsedValoresDinamicos?.[normalizeVariableKey(varId)];
-        const value = valueById ?? valueByNormalized;
+        const value = resolveDynamicVariableValueForCreate(parsedValoresDinamicos, varId);
         return value === undefined || value === null || value === "";
       });
 
@@ -6189,6 +6864,19 @@ app.post("/api/spaces/:id/tasks", async (req, res) => {
         return res.status(400).json({
           error: `Faltan variables requeridas para la plantilla ${template.nombre}: ${missingVars.join(", ")}`,
           missingVars,
+        });
+      }
+
+      const measurementErrors = validateTemplateSupplyMeasurementCoherence({
+        arquetipo: template.arquetipo,
+        insumosDinamicos: Array.isArray(template.insumosDinamicos) ? template.insumosDinamicos : [],
+        materialById: new Map<string, any>(),
+      });
+
+      if (measurementErrors.length > 0) {
+        return res.status(400).json({
+          error: `Incoherencia dimensional en plantilla ${template.nombre}`,
+          details: measurementErrors,
         });
       }
     }
@@ -6287,6 +6975,33 @@ app.put("/api/tasks/:id", async (req, res) => {
         .replace(/^_+|_+$/g, "");
     };
 
+    const resolveDynamicVariableValueForUpdate = (values: Record<string, any>, variableId: string) => {
+      const directValue = values?.[variableId];
+      if (directValue !== undefined && directValue !== null && directValue !== "") return directValue;
+
+      const normalizedId = normalizeVariableKey(variableId);
+      const normalizedValue = values?.[normalizedId];
+      if (normalizedValue !== undefined && normalizedValue !== null && normalizedValue !== "") return normalizedValue;
+
+      const aliases: Record<string, string[]> = {
+        esp_min: ["espesor_minimo", "espesor_min", "espMin", "espesorMinimo"],
+        esp_max: ["espesor_max", "espMax", "espesorMax"],
+        espesor_minimo: ["esp_min", "espesor_min", "espMin", "espesorMinimo"],
+        espesor_max: ["esp_max", "espMax", "espesorMax"],
+      };
+
+      const aliasKeys = aliases[normalizedId] || [];
+      for (const aliasKey of aliasKeys) {
+        const aliasDirect = values?.[aliasKey];
+        if (aliasDirect !== undefined && aliasDirect !== null && aliasDirect !== "") return aliasDirect;
+
+        const aliasNormalized = values?.[normalizeVariableKey(aliasKey)];
+        if (aliasNormalized !== undefined && aliasNormalized !== null && aliasNormalized !== "") return aliasNormalized;
+      }
+
+      return undefined;
+    };
+
     const parsedValoresDinamicos =
       typeof valoresDinamicos === "string"
         ? JSON.parse(valoresDinamicos || "{}")
@@ -6303,7 +7018,29 @@ app.put("/api/tasks/:id", async (req, res) => {
     if (templateId) {
       const template = await (prisma as any).actividadTemplate.findUnique({
         where: { id: templateId },
-        select: { id: true, nombre: true, variablesJSON: true },
+        select: {
+          id: true,
+          nombre: true,
+          variablesJSON: true,
+          arquetipo: true,
+          formulaVolumenBase: true,
+          insumosDinamicos: {
+            select: {
+              materialId: true,
+              formulaConsumo: true,
+              material: {
+                select: {
+                  id: true,
+                  nombre: true,
+                  tipoRendimiento: true,
+                  rendimientoTeorico: true,
+                  unidadComercial: true,
+                  unidadMedida: true,
+                },
+              },
+            },
+          },
+        },
       });
 
       if (!template) {
@@ -6326,9 +7063,7 @@ app.put("/api/tasks/:id", async (req, res) => {
       }
 
       const missingVars = requiredVars.filter((varId) => {
-        const valueById = parsedValoresDinamicos?.[varId];
-        const valueByNormalized = parsedValoresDinamicos?.[normalizeVariableKey(varId)];
-        const value = valueById ?? valueByNormalized;
+        const value = resolveDynamicVariableValueForUpdate(parsedValoresDinamicos, varId);
         return value === undefined || value === null || value === "";
       });
 
@@ -6336,6 +7071,19 @@ app.put("/api/tasks/:id", async (req, res) => {
         return res.status(400).json({
           error: `Faltan variables requeridas para la plantilla ${template.nombre}: ${missingVars.join(", ")}`,
           missingVars,
+        });
+      }
+
+      const measurementErrors = validateTemplateSupplyMeasurementCoherence({
+        arquetipo: template.arquetipo,
+        insumosDinamicos: Array.isArray(template.insumosDinamicos) ? template.insumosDinamicos : [],
+        materialById: new Map<string, any>(),
+      });
+
+      if (measurementErrors.length > 0) {
+        return res.status(400).json({
+          error: `Incoherencia dimensional en plantilla ${template.nombre}`,
+          details: measurementErrors,
         });
       }
     }
@@ -6635,6 +7383,8 @@ app.post("/api/tasks/dependencies", async (req, res) => {
 (async () => {
   try {
     await ensureTemplateToolTable();
+    await ensureTemplatePersonalTable();
+    await ensurePersonalCarnetInfrastructure();
     await ensureTemplateSupplyColumns();
     await ensureEspacioSubGeometriasColumn();
     await ensureExpertMvpCore();
