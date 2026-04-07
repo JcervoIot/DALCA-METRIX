@@ -36,6 +36,9 @@ import {
     GripHorizontal
 } from 'lucide-react';
 
+import QuoteModule from './components/QuoteModule';
+import TitleLastRed from './components/TitleLastRed';
+
 const API_URL = 'http://127.0.0.1:3002/api';
 const API_URL_FALLBACK = API_URL.includes('127.0.0.1')
     ? API_URL.replace('127.0.0.1', 'localhost')
@@ -46,11 +49,11 @@ function App() {
     const [activeTab, setActiveTab] = useState('expert');
 
     // Log de Eventos
-    const [logs, setLogs] = useState<{ id: string, msg: string, time: string, type: 'info' | 'success' | 'error' }[]>([]);
+    const [logs, setLogs] = useState<{ id: string, msg: string, time: string, type: 'info' | 'success' | 'error' | 'warning' }[]>([]);
     const logEndRef = useRef<HTMLDivElement>(null);
 
     // Log de eventos
-    const addLog = (msg: string, type: 'info' | 'success' | 'error' = 'info') => {
+    const addLog = (msg: string, type: 'info' | 'success' | 'error' | 'warning' = 'info') => {
         console.log('Event Log:', msg, type);
         setLogs(prev => [...prev, {
             id: Date.now().toString(),
@@ -79,9 +82,22 @@ function App() {
     const [distribuidores, setDistribuidores] = useState<any[]>([]);
     const [especialidades, setEspecialidades] = useState<any[]>([]);
     const [categories, setCategories] = useState<string[]>(['IMPERMEABILIZANTE', 'ADITIVO', 'SELLADOR', 'EPÓXICO']);
+    const [materialCategoriesMaster, setMaterialCategoriesMaster] = useState<any[]>([]);
     const [materialFamiliesMaster, setMaterialFamiliesMaster] = useState<any[]>([]);
     const [materialSubfamiliesMaster, setMaterialSubfamiliesMaster] = useState<any[]>([]);
     const [materialRolesMaster, setMaterialRolesMaster] = useState<any[]>([]);
+    const [taxonomyDraft, setTaxonomyDraft] = useState({
+        categoryName: '',
+        categoryDescription: '',
+        familyName: '',
+        familyCategoryId: '',
+        familyDescription: '',
+        subfamilyName: '',
+        subfamilyFamilyId: '',
+        subfamilyDescription: '',
+        roleCode: '',
+        roleDescription: '',
+    });
     const [materialBrands, setMaterialBrands] = useState<string[]>([]);
     const [templateToolCategoryFilter, setTemplateToolCategoryFilter] = useState<string>('ALL');
 
@@ -235,6 +251,13 @@ function App() {
     const [expertTaskResources, setExpertTaskResources] = useState<any[]>([]);
     const [expertTaskTraces, setExpertTaskTraces] = useState<any[]>([]);
     const [expertMigrationStatus, setExpertMigrationStatus] = useState<any>(null);
+    const [dbHealth, setDbHealth] = useState<{ state: 'checking' | 'online' | 'offline'; latencyMs: number | null; checkedAt: string | null; detail: string | null }>({
+        state: 'checking',
+        latencyMs: null,
+        checkedAt: null,
+        detail: null,
+    });
+    const dbHealthPrevStateRef = useRef<'checking' | 'online' | 'offline' | null>(null);
     const [expertProjectId, setExpertProjectId] = useState('');
     const [expertProjectDiagnostics, setExpertProjectDiagnostics] = useState<any[]>([]);
 
@@ -243,11 +266,13 @@ function App() {
         projects: 'Proyectos',
         activities: 'Constructor de Sistemas',
         materials: 'Insumos',
+        categorization: 'Categorización',
         equipment: 'Herramientas/Equipos',
         personal: 'Talento Humano',
         distributors: 'Distribuidores',
         expert: 'Diagnóstico Experto',
-        templates: 'Servicios'
+        templates: 'Servicios',
+        presupuesto: 'Presupuesto'
     };
 
     const dependenciaCalculoOptions = [
@@ -317,14 +342,31 @@ function App() {
         return allowsRelation;
     };
 
+    const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    const fetchWithRetry = async (url: string, init?: RequestInit, retries = 2, delayMs = 250) => {
+        let lastErr: any = null;
+        for (let attempt = 0; attempt <= retries; attempt++) {
+            try {
+                return await fetch(url, init);
+            } catch (err: any) {
+                lastErr = err;
+                if (attempt < retries) {
+                    await wait(delayMs * (attempt + 1));
+                }
+            }
+        }
+        throw lastErr;
+    };
+
     const expertFetch = async (path: string, init: RequestInit) => {
         const primary = `${API_URL}${path}`;
         const fallback = `${API_URL_FALLBACK}${path}`;
         try {
-            return await fetch(primary, init);
+            return await fetchWithRetry(primary, init);
         } catch {
             if (API_URL_FALLBACK !== API_URL) {
-                return await fetch(fallback, init);
+                return await fetchWithRetry(fallback, init);
             }
             throw new Error('No se pudo conectar con API experto.');
         }
@@ -335,18 +377,24 @@ function App() {
         const fallback = `${API_URL_FALLBACK}${path}`;
 
         try {
-            const response = await fetch(primary, init);
+            const response = await fetchWithRetry(primary, init);
             if (!response.ok) {
                 throw new Error(`HTTP ${response.status} en ${path}`);
             }
             return await response.json();
-        } catch {
+        } catch (primaryErr: any) {
             if (API_URL_FALLBACK !== API_URL) {
-                const fallbackResponse = await fetch(fallback, init);
-                if (!fallbackResponse.ok) {
-                    throw new Error(`HTTP ${fallbackResponse.status} en fallback ${path}`);
+                try {
+                    const fallbackResponse = await fetchWithRetry(fallback, init);
+                    if (!fallbackResponse.ok) {
+                        throw new Error(`HTTP ${fallbackResponse.status} en fallback ${path}`);
+                    }
+                    return await fallbackResponse.json();
+                } catch (fallbackErr: any) {
+                    const pMsg = String(primaryErr?.message || primaryErr || 'Error de red en host primario');
+                    const fMsg = String(fallbackErr?.message || fallbackErr || 'Error de red en host fallback');
+                    throw new Error(`No se pudo conectar con API en ${path} (127.0.0.1/localhost). Detalle: ${pMsg} | ${fMsg}`);
                 }
-                return await fallbackResponse.json();
             }
             throw new Error(`No se pudo conectar con API general en ${path}`);
         }
@@ -357,10 +405,16 @@ function App() {
         const fallback = `${API_URL_FALLBACK}${path}`;
 
         try {
-            return await fetch(primary, init);
-        } catch {
+            return await fetchWithRetry(primary, init);
+        } catch (primaryErr: any) {
             if (API_URL_FALLBACK !== API_URL) {
-                return await fetch(fallback, init);
+                try {
+                    return await fetchWithRetry(fallback, init);
+                } catch (fallbackErr: any) {
+                    const pMsg = String(primaryErr?.message || primaryErr || 'Error de red en host primario');
+                    const fMsg = String(fallbackErr?.message || fallbackErr || 'Error de red en host fallback');
+                    throw new Error(`No se pudo conectar con API en ${path} (127.0.0.1/localhost). Detalle: ${pMsg} | ${fMsg}`);
+                }
             }
             throw new Error(`No se pudo conectar con API en ${path}`);
         }
@@ -482,7 +536,20 @@ function App() {
     }, [materials, materialSubfamiliesMaster]);
 
     const roleOptions = useMemo(() => {
-        const defaults = ['BASE', 'DEPENDIENTE', 'MODIFICADOR', 'REFUERZO', 'ACABADO', 'COMPLEMENTARIO'];
+        const defaults = [
+            'BASE',
+            'IMPRIMANTE',
+            'SELLADOR_JUNTAS',
+            'CAPA_BASE',
+            'ESPOLVOREO',
+            'CAPA_MEDIA',
+            'CAPA_FINAL',
+            'DEPENDIENTE',
+            'MODIFICADOR',
+            'REFUERZO',
+            'ACABADO',
+            'COMPLEMENTARIO'
+        ];
         const fromMaster = (materialRolesMaster || [])
             .map((item: any) => String(item?.codigo || item?.nombre || '').trim().toUpperCase())
             .filter((value: string) => !!value);
@@ -2336,6 +2403,138 @@ function App() {
         return { quantity: Number.isFinite(quantity) && quantity > 0 ? quantity : null };
     };
 
+    const buildSimpleFormulaSubstitution = (
+        formulaText: string,
+        scope: Record<string, number>
+    ): {
+        formulaSustituida: string;
+        variables: Array<{ token: string; valor: number }>;
+    } => {
+        const tokenRegex = /[A-Za-z_][A-Za-z0-9_]*/g;
+        const matches = (formulaText || '').match(tokenRegex) || [];
+        const tokens = Array.from(new Set(matches));
+        const ignoredTokens = new Set([
+            'Math', 'PI', 'E',
+            'abs', 'sqrt', 'pow', 'round', 'floor', 'ceil', 'min', 'max',
+            'sin', 'cos', 'tan', 'log', 'exp'
+        ]);
+
+        const replaceWholeToken = (text: string, token: string, replacement: string): string => {
+            const escapedToken = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const re = new RegExp(`\\b${escapedToken}\\b`, 'g');
+            return text.replace(re, replacement);
+        };
+
+        const formatNumberForFormula = (value: number): string => {
+            const fixed = value.toFixed(4);
+            return fixed.replace(/\.0+$/, '').replace(/(\.\d*?)0+$/, '$1');
+        };
+
+        const variables: Array<{ token: string; valor: number }> = [];
+        const formulaSustituida = tokens
+            .filter((token) => !ignoredTokens.has(token))
+            .reduce((acc, token) => {
+                const value = Number(scope[token]);
+                if (!Number.isFinite(value)) return acc;
+
+                variables.push({ token, valor: value });
+                return replaceWholeToken(acc, token, formatNumberForFormula(value));
+            }, formulaText || 'ResultadoBase');
+
+        return { formulaSustituida, variables };
+    };
+
+    const getAutoMaterialTrace = (
+        material: any,
+        scope: Record<string, number>
+    ): null | {
+        cantidadTeorica: number;
+        desperdicioPct: number;
+        cantidadReal: number;
+        cantidadCompra: number;
+        unidadCompra: string;
+        formulaCalculo: string;
+        formulaSustituida: string;
+        variables: Array<{ token: string; valor: number }>;
+    } => {
+        if (!material) return null;
+
+        const tipoRendimiento = normalizeTipoRendimientoValue(material?.tipoRendimiento);
+        const rendimiento = toSafeNumber(material?.rendimientoTeorico, 0);
+        const desperdicioPct = Math.max(0, toSafeNumber(material?.desperdicioSugerido, 0));
+        const unidadCompra = String(material?.unidadComercial || material?.unidadMedida || 'UND');
+
+        if (tipoRendimiento === 'MANUAL') return null;
+        if (!Number.isFinite(rendimiento) || rendimiento <= 0) return null;
+
+        const cementoKg = toSafeNumber(
+            scope.CementoKg ??
+            scope.cementoKg ??
+            scope.cemento_kg ??
+            scope.cemento ??
+            0,
+            0
+        );
+
+        const volumenM3 = toSafeNumber(
+            scope.Volumen ??
+            scope.volumen ??
+            scope.volumen_m3 ??
+            scope.m3 ??
+            scope.ResultadoBase ??
+            0,
+            0
+        );
+
+        const resultadoBase = toSafeNumber(scope.ResultadoBase, 0);
+
+        let cantidadTeorica = 0;
+        let formulaBase = 'ResultadoBase / RendimientoTeorico';
+
+        if (tipoRendimiento === 'DOSIS_CEMENTO_PCT') {
+            if (!Number.isFinite(cementoKg) || cementoKg <= 0) return null;
+            cantidadTeorica = cementoKg * (rendimiento / 100);
+            formulaBase = 'CementoKg * (RendimientoTeorico / 100)';
+        } else if (tipoRendimiento === 'M3_UNIDAD') {
+            if (!Number.isFinite(volumenM3) || volumenM3 <= 0) return null;
+            cantidadTeorica = volumenM3 / rendimiento;
+            formulaBase = 'Volumen / RendimientoTeorico';
+        } else {
+            if (!Number.isFinite(resultadoBase) || resultadoBase <= 0) return null;
+            cantidadTeorica = resultadoBase / rendimiento;
+            formulaBase = 'ResultadoBase / RendimientoTeorico';
+        }
+
+        if (!Number.isFinite(cantidadTeorica) || cantidadTeorica <= 0) return null;
+
+        const cantidadReal = cantidadTeorica * (1 + desperdicioPct);
+        const cantidadCompra = normalizePurchaseQuantity(cantidadReal, unidadCompra);
+        const formulaCalculo = `${formulaBase} * (1 + DesperdicioPct)`;
+
+        const traceScope: Record<string, number> = {
+            ...scope,
+            RendimientoTeorico: rendimiento,
+            DesperdicioPct: desperdicioPct,
+            Desperdicio: desperdicioPct,
+            CementoKg: cementoKg,
+            Volumen: volumenM3,
+            ResultadoBase: resultadoBase,
+        };
+
+        const { formulaSustituida, variables } = buildSimpleFormulaSubstitution(formulaCalculo, traceScope);
+
+        return {
+            cantidadTeorica,
+            desperdicioPct,
+            cantidadReal,
+            cantidadCompra,
+            unidadCompra,
+            formulaCalculo,
+            formulaSustituida,
+            variables,
+        };
+    };
+
     type TemplateInsumoPreviewRow = {
         id: string;
         nombre: string;
@@ -3250,7 +3449,7 @@ function App() {
                 projects,
                 materials,
                 materialBrands,
-                materialCategories: categories,
+                materialCategories: materialCategoriesMaster,
                 materialFamilies: materialFamiliesMaster,
                 materialSubfamilies: materialSubfamiliesMaster,
                 materialRoles: materialRolesMaster,
@@ -3355,6 +3554,7 @@ function App() {
                     .map((item: any) => normalizeCatalogLabel(item?.nombre))
                     .filter((value: string) => !!value)
             );
+            setMaterialCategoriesMaster(Array.isArray(byKey.materialCategories) ? byKey.materialCategories : []);
             setMaterialFamiliesMaster(Array.isArray(byKey.materialFamilies) ? byKey.materialFamilies : []);
             setMaterialSubfamiliesMaster(Array.isArray(byKey.materialSubfamilies) ? byKey.materialSubfamilies : []);
             setMaterialRolesMaster(Array.isArray(byKey.materialRoles) ? byKey.materialRoles : []);
@@ -4173,6 +4373,8 @@ function App() {
             apiFetchJson('/material-roles'),
         ]);
 
+        setMaterialCategoriesMaster(Array.isArray(cats) ? cats : []);
+
         setCategories(
             (Array.isArray(cats) ? cats : [])
                 .map((item: any) => normalizeCatalogLabel(item?.nombre))
@@ -4181,6 +4383,328 @@ function App() {
         setMaterialFamiliesMaster(Array.isArray(fams) ? fams : []);
         setMaterialSubfamiliesMaster(Array.isArray(subs) ? subs : []);
         setMaterialRolesMaster(Array.isArray(roles) ? roles : []);
+    };
+
+    const refreshTaxonomyAndMaterials = async (reloadMaterials = false) => {
+        await refreshMaterialTaxonomyCatalogs();
+        if (!reloadMaterials) return;
+        const mats = await apiFetchJson('/materials');
+        setMaterials(Array.isArray(mats) ? mats : []);
+    };
+
+    const handleAdminCreateCategory = async () => {
+        const nombre = normalizeCatalogLabel(taxonomyDraft.categoryName);
+        if (!nombre) return addLog('Ingresa nombre de categoría.', 'error');
+        try {
+            const res = await apiFetchWithFallback('/material-categories', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+                    nombre,
+                    descripcionAyuda: String(taxonomyDraft.categoryDescription || '').trim() || null,
+                })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo crear categoría', 'error');
+            }
+            await refreshTaxonomyAndMaterials(false);
+            setTaxonomyDraft((prev) => ({ ...prev, categoryName: '', categoryDescription: '' }));
+            addLog(`Categoría creada: ${nombre}`, 'success');
+        } catch (err: any) {
+            addLog(`Error creando categoría: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleAdminRenameCategory = async (row: any) => {
+        const current = normalizeCatalogLabel(row?.nombre);
+        if (!current || !row?.id) return;
+        const raw = prompt('Nuevo nombre para categoría:', current);
+        if (raw === null) return;
+        const nombre = normalizeCatalogLabel(raw);
+        if (!nombre) return addLog('El nuevo nombre de categoría no puede estar vacío.', 'error');
+        const rawDesc = prompt('Descripción breve de ayuda para categoría:', String(row?.descripcionAyuda || ''));
+        if (rawDesc === null) return;
+        try {
+            const res = await apiFetchWithFallback(`/material-categories/${row.id}`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+                    nombre,
+                    descripcionAyuda: String(rawDesc || '').trim() || null,
+                })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo renombrar categoría', 'error');
+            }
+            await refreshTaxonomyAndMaterials(true);
+            addLog(`Categoría actualizada: ${current} -> ${nombre}`, 'success');
+        } catch (err: any) {
+            addLog(`Error renombrando categoría: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleAdminDeleteCategory = async (row: any) => {
+        const current = normalizeCatalogLabel(row?.nombre);
+        if (!current || !row?.id) return;
+        if (!confirm(`¿Eliminar categoría "${current}"?`)) return;
+        try {
+            const res = await apiFetchWithFallback(`/material-categories/${row.id}`, { method: 'DELETE' });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo eliminar categoría', 'error');
+            }
+            await refreshTaxonomyAndMaterials(false);
+            addLog(`Categoría eliminada: ${current}`, 'success');
+        } catch (err: any) {
+            addLog(`Error eliminando categoría: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleAdminCreateFamily = async () => {
+        const nombre = normalizeCatalogLabel(taxonomyDraft.familyName);
+        if (!nombre) return addLog('Ingresa nombre de familia.', 'error');
+        try {
+            const res = await apiFetchWithFallback('/material-families', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    nombre,
+                    categoriaId: taxonomyDraft.familyCategoryId || null,
+                    descripcionAyuda: String(taxonomyDraft.familyDescription || '').trim() || null,
+                })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo crear familia', 'error');
+            }
+            await refreshTaxonomyAndMaterials(false);
+            setTaxonomyDraft((prev) => ({ ...prev, familyName: '', familyDescription: '' }));
+            addLog(`Familia creada: ${nombre}`, 'success');
+        } catch (err: any) {
+            addLog(`Error creando familia: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleAdminRenameFamily = async (row: any) => {
+        const current = normalizeCatalogLabel(row?.nombre);
+        if (!current || !row?.id) return;
+        const raw = prompt('Nuevo nombre para familia:', current);
+        if (raw === null) return;
+        const nombre = normalizeCatalogLabel(raw);
+        if (!nombre) return addLog('El nuevo nombre de familia no puede estar vacío.', 'error');
+        const rawDesc = prompt('Descripción breve de ayuda para familia:', String(row?.descripcionAyuda || ''));
+        if (rawDesc === null) return;
+        try {
+            const res = await apiFetchWithFallback(`/material-families/${row.id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    nombre,
+                    categoriaId: row?.categoriaId || null,
+                    descripcionAyuda: String(rawDesc || '').trim() || null,
+                })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo renombrar familia', 'error');
+            }
+            await refreshTaxonomyAndMaterials(true);
+            addLog(`Familia actualizada: ${current} -> ${nombre}`, 'success');
+        } catch (err: any) {
+            addLog(`Error renombrando familia: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleAdminDeleteFamily = async (row: any) => {
+        const current = normalizeCatalogLabel(row?.nombre);
+        if (!current || !row?.id) return;
+        if (!confirm(`¿Eliminar familia "${current}"?`)) return;
+        try {
+            const res = await apiFetchWithFallback(`/material-families/${row.id}`, { method: 'DELETE' });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo eliminar familia', 'error');
+            }
+            await refreshTaxonomyAndMaterials(false);
+            addLog(`Familia eliminada: ${current}`, 'success');
+        } catch (err: any) {
+            addLog(`Error eliminando familia: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleAdminCreateSubfamily = async () => {
+        const nombre = normalizeCatalogLabel(taxonomyDraft.subfamilyName);
+        if (!nombre) return addLog('Ingresa nombre de subfamilia.', 'error');
+        try {
+            const res = await apiFetchWithFallback('/material-subfamilies', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    nombre,
+                    familiaId: taxonomyDraft.subfamilyFamilyId || null,
+                    descripcionAyuda: String(taxonomyDraft.subfamilyDescription || '').trim() || null,
+                })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo crear subfamilia', 'error');
+            }
+            await refreshTaxonomyAndMaterials(false);
+            setTaxonomyDraft((prev) => ({ ...prev, subfamilyName: '', subfamilyDescription: '' }));
+            addLog(`Subfamilia creada: ${nombre}`, 'success');
+        } catch (err: any) {
+            addLog(`Error creando subfamilia: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleAdminRenameSubfamily = async (row: any) => {
+        const current = normalizeCatalogLabel(row?.nombre);
+        if (!current || !row?.id) return;
+        const raw = prompt('Nuevo nombre para subfamilia:', current);
+        if (raw === null) return;
+        const nombre = normalizeCatalogLabel(raw);
+        if (!nombre) return addLog('El nuevo nombre de subfamilia no puede estar vacío.', 'error');
+        const rawDesc = prompt('Descripción breve de ayuda para subfamilia:', String(row?.descripcionAyuda || ''));
+        if (rawDesc === null) return;
+        try {
+            const res = await apiFetchWithFallback(`/material-subfamilies/${row.id}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    nombre,
+                    familiaId: row?.familiaId || null,
+                    descripcionAyuda: String(rawDesc || '').trim() || null,
+                })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo renombrar subfamilia', 'error');
+            }
+            await refreshTaxonomyAndMaterials(true);
+            addLog(`Subfamilia actualizada: ${current} -> ${nombre}`, 'success');
+        } catch (err: any) {
+            addLog(`Error renombrando subfamilia: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleAdminDeleteSubfamily = async (row: any) => {
+        const current = normalizeCatalogLabel(row?.nombre);
+        if (!current || !row?.id) return;
+        if (!confirm(`¿Eliminar subfamilia "${current}"?`)) return;
+        try {
+            const res = await apiFetchWithFallback(`/material-subfamilies/${row.id}`, { method: 'DELETE' });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo eliminar subfamilia', 'error');
+            }
+            await refreshTaxonomyAndMaterials(false);
+            addLog(`Subfamilia eliminada: ${current}`, 'success');
+        } catch (err: any) {
+            addLog(`Error eliminando subfamilia: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleAdminCreateRole = async () => {
+        const codigo = normalizeRolRecetaUi(taxonomyDraft.roleCode);
+        if (!codigo) return addLog('Ingresa código de rol.', 'error');
+        try {
+            const res = await apiFetchWithFallback('/material-roles', {
+                method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+                    codigo,
+                    descripcionAyuda: String(taxonomyDraft.roleDescription || '').trim() || null,
+                })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo crear rol', 'error');
+            }
+            await refreshTaxonomyAndMaterials(false);
+            setTaxonomyDraft((prev) => ({ ...prev, roleCode: '', roleDescription: '' }));
+            addLog(`Rol creado: ${codigo}`, 'success');
+        } catch (err: any) {
+            addLog(`Error creando rol: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleAdminRenameRole = async (row: any) => {
+        const current = normalizeRolRecetaUi(row?.codigo || row?.nombre);
+        if (!current || !row?.id) return;
+        const raw = prompt('Nuevo código para rol:', current);
+        if (raw === null) return;
+        const codigo = normalizeRolRecetaUi(raw);
+        if (!codigo) return addLog('El nuevo código de rol no puede estar vacío.', 'error');
+        const rawDesc = prompt('Descripción breve de ayuda para rol:', String(row?.descripcionAyuda || ''));
+        if (rawDesc === null) return;
+        try {
+            const res = await apiFetchWithFallback(`/material-roles/${row.id}`, {
+                method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+                    codigo,
+                    descripcionAyuda: String(rawDesc || '').trim() || null,
+                })
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo renombrar rol', 'error');
+            }
+            await refreshTaxonomyAndMaterials(true);
+            addLog(`Rol actualizado: ${current} -> ${codigo}`, 'success');
+        } catch (err: any) {
+            addLog(`Error renombrando rol: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const handleAdminDeleteRole = async (row: any) => {
+        const current = normalizeRolRecetaUi(row?.codigo || row?.nombre);
+        if (!current || !row?.id) return;
+        if (!confirm(`¿Eliminar rol "${current}"?`)) return;
+        try {
+            const res = await apiFetchWithFallback(`/material-roles/${row.id}`, { method: 'DELETE' });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                return addLog(err?.error || 'No se pudo eliminar rol', 'error');
+            }
+            await refreshTaxonomyAndMaterials(false);
+            addLog(`Rol eliminado: ${current}`, 'success');
+        } catch (err: any) {
+            addLog(`Error eliminando rol: ${err?.message || err}`, 'error');
+        }
+    };
+
+    const buildCategoryGraphText = (categoryRow: any): string => {
+        const categoryName = String(categoryRow?.nombre || 'CATEGORIA').trim() || 'CATEGORIA';
+        const categoryId = String(categoryRow?.id || '').trim();
+        if (!categoryId) return `${categoryName}\n└─ (sin relación estructural definida)`;
+
+        const families = (materialFamiliesMaster || [])
+            .filter((family: any) => String(family?.categoriaId || '') === categoryId)
+            .sort((a: any, b: any) => String(a?.nombre || '').localeCompare(String(b?.nombre || '')));
+
+        if (!families.length) {
+            return `${categoryName}\n└─ (sin familias vinculadas)`;
+        }
+
+        const lines: string[] = [categoryName];
+        families.forEach((family: any, familyIndex: number) => {
+            const familyName = String(family?.nombre || 'FAMILIA').trim() || 'FAMILIA';
+            const isLastFamily = familyIndex === families.length - 1;
+            const familyPrefix = isLastFamily ? '└─' : '├─';
+
+            lines.push(`${familyPrefix} ${familyName}`);
+
+            const subfamilies = (materialSubfamiliesMaster || [])
+                .filter((sub: any) => String(sub?.familiaId || '') === String(family?.id || ''))
+                .sort((a: any, b: any) => String(a?.nombre || '').localeCompare(String(b?.nombre || '')));
+
+            if (!subfamilies.length) return;
+
+            subfamilies.forEach((sub: any, subIndex: number) => {
+                const subName = String(sub?.nombre || 'SUBFAMILIA').trim() || 'SUBFAMILIA';
+                const isLastSub = subIndex === subfamilies.length - 1;
+                const branchIndent = isLastFamily ? '   ' : '│  ';
+                const subPrefix = isLastSub ? '└─' : '├─';
+                lines.push(`${branchIndent}${subPrefix} ${subName}`);
+            });
+        });
+
+        return lines.join('\n');
     };
 
     const taxonomySelectionContext = (source: 'new' | 'edit') => {
@@ -4536,6 +5060,23 @@ function App() {
         const raw = String(value || '').trim().toUpperCase();
         const map: Record<string, string> = {
             BASE: 'BASE',
+            PRIMER: 'IMPRIMANTE',
+            IMPRIMANTE: 'IMPRIMANTE',
+            JOINT_SEAL: 'SELLADOR_JUNTAS',
+            JOINTSEAL: 'SELLADOR_JUNTAS',
+            SELLADOR_JUNTAS: 'SELLADOR_JUNTAS',
+            BASE_COAT: 'CAPA_BASE',
+            BASECOAT: 'CAPA_BASE',
+            CAPA_BASE: 'CAPA_BASE',
+            WEAR_COAT: 'CAPA_MEDIA',
+            WEARCOAT: 'CAPA_MEDIA',
+            CAPA_DESGASTE: 'CAPA_MEDIA',
+            CAPA_MEDIA: 'CAPA_MEDIA',
+            TOP_COAT: 'CAPA_FINAL',
+            TOPCOAT: 'CAPA_FINAL',
+            CAPA_FINAL: 'CAPA_FINAL',
+            BROADCAST: 'ESPOLVOREO',
+            ESPOLVOREO: 'ESPOLVOREO',
             DEP: 'DEPENDIENTE',
             DEPENDIENTE: 'DEPENDIENTE',
             MOD: 'MODIFICADOR',
@@ -4977,11 +5518,92 @@ function App() {
         addLog('Auditoría de migración OK', 'success');
     };
 
+    const checkDbHealth = async () => {
+        try {
+            const res = await apiFetchWithFallback('/health/db', { method: 'GET' });
+            const payload = await res.json().catch(() => ({}));
+            if (!res.ok || payload?.ok !== true) {
+                setDbHealth({
+                    state: 'offline',
+                    latencyMs: Number.isFinite(Number(payload?.latencyMs)) ? Number(payload.latencyMs) : null,
+                    checkedAt: String(payload?.checkedAt || new Date().toISOString()),
+                    detail: String(payload?.error || `HTTP ${res.status}`),
+                });
+                return;
+            }
+
+            setDbHealth({
+                state: 'online',
+                latencyMs: Number.isFinite(Number(payload?.latencyMs)) ? Number(payload.latencyMs) : null,
+                checkedAt: String(payload?.checkedAt || new Date().toISOString()),
+                detail: null,
+            });
+        } catch (err: any) {
+            setDbHealth({
+                state: 'offline',
+                latencyMs: null,
+                checkedAt: new Date().toISOString(),
+                detail: String(err?.message || err || 'NETWORK_ERROR'),
+            });
+        }
+    };
+
+    const runDbHealthCheck = async (options?: { silent?: boolean }) => {
+        setDbHealth((prev) => ({
+            ...prev,
+            state: options?.silent ? prev.state : 'checking',
+            detail: null,
+            checkedAt: new Date().toISOString(),
+        }));
+        await checkDbHealth();
+    };
+
     useEffect(() => {
         if (activeTab === 'expert' && !expertMigrationStatus) {
             runExpertMigrationAudit();
         }
     }, [activeTab]);
+
+    useEffect(() => {
+        let mounted = true;
+
+        const runCheck = async () => {
+            if (!mounted) return;
+            await runDbHealthCheck({ silent: true });
+        };
+
+        runDbHealthCheck();
+        const interval = window.setInterval(runCheck, 60000);
+
+        const onVisible = () => {
+            if (document.visibilityState === 'visible') {
+                runCheck();
+            }
+        };
+
+        document.addEventListener('visibilitychange', onVisible);
+
+        return () => {
+            mounted = false;
+            window.clearInterval(interval);
+            document.removeEventListener('visibilitychange', onVisible);
+        };
+    }, []);
+
+    useEffect(() => {
+        const prev = dbHealthPrevStateRef.current;
+        const current = dbHealth.state;
+
+        if (prev !== null && prev !== current) {
+            if (current === 'online') {
+                addLog(`Sensor DB: conexion restablecida (${dbHealth.latencyMs != null ? `${dbHealth.latencyMs}ms` : 'latencia n/d'})`, 'success');
+            } else if (current === 'offline') {
+                addLog(`Sensor DB: sin conexion (${dbHealth.detail || 'sin detalle'})`, 'error');
+            }
+        }
+
+        dbHealthPrevStateRef.current = current;
+    }, [dbHealth.state, dbHealth.latencyMs, dbHealth.detail]);
 
     useEffect(() => {
         if (selectedProject?.id) {
@@ -5051,6 +5673,8 @@ function App() {
                             <NavItem icon={<Building2 size={18} />} label="Proyectos" active={activeTab === 'projects'} onClick={() => navigateToTab('projects')} />
                             <NavItem icon={<Target size={18} />} label="Constructor de Sistemas" active={activeTab === 'activities'} onClick={() => navigateToTab('activities')} />
                             <NavItem icon={<Package size={18} />} label="Insumos" active={activeTab === 'materials'} onClick={() => navigateToTab('materials')} />
+                            <NavItem icon={<Filter size={18} />} label="Categorización" active={activeTab === 'categorization'} onClick={() => navigateToTab('categorization')} />
+                            <NavItem icon={<FileText size={18} />} label="Presupuesto" active={activeTab === 'presupuesto'} onClick={() => navigateToTab('presupuesto')} />
                             <NavItem icon={<Hammer size={18} />} label="Herramientas/Equipos" active={activeTab === 'equipment'} onClick={() => navigateToTab('equipment')} />
                             <NavItem icon={<CheckCircle2 size={18} />} label="Talento Humano" active={activeTab === 'personal'} onClick={() => navigateToTab('personal')} />
                             <NavItem icon={<Truck size={18} />} label="Distribuidores" active={activeTab === 'distributors'} onClick={() => navigateToTab('distributors')} />
@@ -5085,34 +5709,68 @@ function App() {
                             className="p-2 text-zinc-500 hover:text-white hover:bg-white/5 rounded transition-all"
                             title={showSidebar ? "Ocultar navegación" : "Mostrar navegación"}
                         >
-                            <LayoutDashboard size={16} />
+                            <span className="text-[18px] leading-none font-black font-mono tracking-tight">
+                                {showSidebar ? '<_' : '_>'}
+                            </span>
                         </button>
                         <div
                             className="flex items-center gap-4 text-[10px] font-black uppercase text-zinc-500 italic"
                         >
                             <Activity size={14} className="text-dalca-red" />
-                            Migración PostgreSQL + MVP Experto
+                            <div
+                                className={`flex items-center gap-2 rounded border px-2 py-1 not-italic ${
+                                    dbHealth.state === 'online'
+                                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
+                                        : dbHealth.state === 'checking'
+                                            ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
+                                            : 'border-rose-500/40 bg-rose-500/10 text-rose-300'
+                                }`}
+                                title={`DB ${dbHealth.state.toUpperCase()} | ${dbHealth.latencyMs != null ? `${dbHealth.latencyMs}ms` : 'latencia n/d'}${dbHealth.detail ? ` | ${dbHealth.detail}` : ''}`}
+                            >
+                                <span className={`h-1.5 w-1.5 rounded-full ${
+                                    dbHealth.state === 'online'
+                                        ? 'bg-emerald-300'
+                                        : dbHealth.state === 'checking'
+                                            ? 'bg-amber-300 animate-pulse'
+                                            : 'bg-rose-300'
+                                }`}></span>
+                                <span>DB {dbHealth.state === 'online' ? 'ON' : dbHealth.state === 'checking' ? 'CHECK' : 'OFF'}</span>
+                                <span className="text-[9px] opacity-80">{dbHealth.latencyMs != null ? `${dbHealth.latencyMs}ms` : '--'}</span>
+                                <button
+                                    onClick={async (e) => {
+                                        e.stopPropagation();
+                                        await runDbHealthCheck();
+                                    }}
+                                    className="ml-1 rounded border border-current/30 px-1.5 py-0.5 text-[8px] uppercase tracking-wider hover:bg-white/10"
+                                    title="Reintentar verificacion de conexion DB"
+                                >
+                                    Retry
+                                </button>
+                            </div>
                         </div>
                     </div>
                     <div className="flex-1 px-6 min-w-0 flex justify-center">
-                        <h2 className="text-[11px] font-black uppercase tracking-wide text-zinc-300 text-center truncate max-w-full">
-                            {screenPathTitle}
-                        </h2>
+                        <div className="text-center truncate max-w-full w-full">
+                            {/* Title with last word in red */}
+                            <TitleLastRed text={screenPathTitle} className="text-[11px] font-black uppercase tracking-wide text-zinc-300 mx-auto" />
+                        </div>
                     </div>
                     <div className="flex items-center gap-3">
                         <span className="text-[9px] font-black uppercase tracking-widest px-2 py-1 border border-dalca-red/40 text-dalca-red bg-dalca-red/10">
                             Build D7 2026-03-05
                         </span>
-                        <button
-                            onClick={() => setShowEventLog(!showEventLog)}
-                            className="p-2 text-zinc-500 hover:text-white hover:bg-white/5 rounded transition-all"
-                            title={showEventLog ? "Ocultar bitácora" : "Mostrar bitácora"}
-                        >
-                            <Terminal size={16} />
-                        </button>
                         <button onClick={() => setShowProjectModal(true)} className="btn-dalca text-[10px] flex items-center gap-2 border-dalca-red hover:bg-dalca-red text-white py-3">
                             <Plus size={14} /> Nuevo Proyecto
                         </button>
+                        {!showEventLog && (
+                            <button
+                                onClick={() => setShowEventLog(true)}
+                                className="p-2 text-zinc-500 hover:text-white hover:bg-white/5 rounded transition-all"
+                                title="Mostrar bitácora"
+                            >
+                                <Terminal size={18} />
+                            </button>
+                        )}
                     </div>
                 </header>
 
@@ -5778,6 +6436,290 @@ function App() {
                         </div>
                     )}
 
+                    {activeTab === 'categorization' && (
+                        <div
+                            className="animate-in slide-in-from-bottom-4 duration-500 space-y-8"
+                            onContextMenu={(e) => {
+                                e.preventDefault();
+                                setContextMenu({ active: true, x: e.clientX, y: e.clientY, module: 'categorization' });
+                            }}
+                        >
+                            <div className="flex justify-between items-end">
+                                <div>
+                                    <h1 className="text-3xl font-black font-heading italic uppercase">Módulo de <span className="text-dalca-red">Categorización</span></h1>
+                                    <p className="text-[10px] text-zinc-500 font-bold uppercase tracking-widest mt-2">CRUD de categorías, familias, subfamilias y roles de receta</p>
+                                </div>
+                                <button onClick={() => void refreshMaterialTaxonomyCatalogs()} className="btn-dalca border-white/20 text-[10px] bg-zinc-900">Recargar catálogos</button>
+                            </div>
+
+                            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+                                <div className="dalca-card p-6 space-y-4">
+                                    <h3 className="text-sm font-black uppercase text-dalca-red">Categorías</h3>
+                                    <div className="flex gap-2">
+                                        <input
+                                            value={taxonomyDraft.categoryName}
+                                            onChange={(e) => setTaxonomyDraft((prev) => ({ ...prev, categoryName: e.target.value }))}
+                                            className="flex-1 bg-dalca-gray-dark border border-white/10 p-3 text-sm font-bold focus:border-dalca-red outline-none"
+                                            placeholder="Nueva categoría"
+                                        />
+                                        <button onClick={() => void handleAdminCreateCategory()} className="btn-dalca bg-dalca-red text-[10px]">Crear</button>
+                                    </div>
+                                    <input
+                                        value={taxonomyDraft.categoryDescription}
+                                        onChange={(e) => setTaxonomyDraft((prev) => ({ ...prev, categoryDescription: e.target.value }))}
+                                        className="w-full bg-dalca-gray-dark border border-white/10 p-3 text-xs font-bold focus:border-dalca-red outline-none"
+                                        placeholder="Descripción breve de ayuda"
+                                    />
+                                    <div className="max-h-72 overflow-auto border border-white/10 relative">
+                                        <table className="w-full text-[11px]">
+                                            <thead className="bg-zinc-900 sticky top-0 z-10">
+                                                <tr>
+                                                    <th className="text-left p-2 font-black uppercase">Nombre</th>
+                                                    <th className="text-right p-2 font-black uppercase">Uso</th>
+                                                    <th className="text-right p-2 font-black uppercase">Acciones</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {(materialCategoriesMaster || []).map((row: any) => (
+                                                    <tr key={row.id} className="border-t border-white/5">
+                                                        <td className="p-2 font-bold">
+                                                            <div className="flex items-center gap-2">
+                                                                <span>{row.nombre}</span>
+                                                                <div className="relative group">
+                                                                    <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-zinc-500 text-zinc-300 text-[10px] font-black cursor-help">?</span>
+                                                                    <div className="absolute left-6 top-0 hidden group-hover:block z-30 w-80 p-3 bg-zinc-900 border border-white/15 text-[10px] text-zinc-200 shadow-2xl">
+                                                                        <p className="font-black uppercase text-dalca-red mb-1">Ayuda</p>
+                                                                        <p className="leading-snug">{row?.descripcionAyuda || 'Sin descripción breve.'}</p>
+                                                                        <p className="font-black uppercase text-emerald-300 mt-2 mb-1">Grafo</p>
+                                                                        <pre className="max-h-28 overflow-auto text-[10px] bg-black/40 p-2 border border-white/10">{buildCategoryGraphText(row)}</pre>
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        </td>
+                                                        <td className="p-2 text-right text-zinc-400">{Number(row.usageCount || 0)}</td>
+                                                        <td className="p-2">
+                                                            <div className="flex justify-end gap-2">
+                                                                <button onClick={() => void handleAdminRenameCategory(row)} title="Editar" aria-label="Editar" className="p-1 text-zinc-400 hover:text-white hover:bg-white/5 rounded transition-all"><Edit3 size={12} /></button>
+                                                                <button onClick={() => void handleAdminDeleteCategory(row)} title="Eliminar" aria-label="Eliminar" className="p-1 text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded transition-all"><Trash2 size={12} /></button>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+
+                                <div className="dalca-card p-6 space-y-4">
+                                    <h3 className="text-sm font-black uppercase text-dalca-red">Familias Técnicas</h3>
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                                        <input
+                                            value={taxonomyDraft.familyName}
+                                            onChange={(e) => setTaxonomyDraft((prev) => ({ ...prev, familyName: e.target.value }))}
+                                            className="bg-dalca-gray-dark border border-white/10 p-3 text-sm font-bold focus:border-dalca-red outline-none"
+                                            placeholder="Nueva familia"
+                                        />
+                                        <select
+                                            value={taxonomyDraft.familyCategoryId}
+                                            onChange={(e) => setTaxonomyDraft((prev) => ({ ...prev, familyCategoryId: e.target.value }))}
+                                            className="bg-dalca-gray-dark border border-white/10 p-3 text-sm font-bold focus:border-dalca-red outline-none"
+                                        >
+                                            <option value="">Sin categoría padre</option>
+                                            {(materialCategoriesMaster || []).map((row: any) => (
+                                                <option key={row.id} value={row.id}>{row.nombre}</option>
+                                            ))}
+                                        </select>
+                                        <button onClick={() => void handleAdminCreateFamily()} className="btn-dalca bg-dalca-red text-[10px]">Crear</button>
+                                    </div>
+                                    <input
+                                        value={taxonomyDraft.familyDescription}
+                                        onChange={(e) => setTaxonomyDraft((prev) => ({ ...prev, familyDescription: e.target.value }))}
+                                        className="w-full bg-dalca-gray-dark border border-white/10 p-3 text-xs font-bold focus:border-dalca-red outline-none"
+                                        placeholder="Descripción breve de ayuda"
+                                    />
+                                    <div className="max-h-72 overflow-auto border border-white/10 relative">
+                                        <table className="w-full text-[11px]">
+                                            <thead className="bg-zinc-900 sticky top-0 z-10">
+                                                <tr>
+                                                    <th className="text-left p-2 font-black uppercase">Nombre</th>
+                                                    <th className="text-left p-2 font-black uppercase">Categoría</th>
+                                                    <th className="text-right p-2 font-black uppercase">Uso</th>
+                                                    <th className="text-right p-2 font-black uppercase">Acciones</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {(materialFamiliesMaster || []).map((row: any) => (
+                                                    <tr key={row.id} className="border-t border-white/5">
+                                                        <td className="p-2 font-bold">
+                                                            <div className="flex items-center gap-2">
+                                                                <span>{row.nombre}</span>
+                                                                <div className="relative group">
+                                                                    <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-zinc-500 text-zinc-300 text-[10px] font-black cursor-help">?</span>
+                                                                    <div className="absolute left-6 top-0 hidden group-hover:block z-30 w-80 p-3 bg-zinc-900 border border-white/15 text-[10px] text-zinc-200 shadow-2xl">
+                                                                        <p className="font-black uppercase text-dalca-red mb-1">Ayuda</p>
+                                                                        <p className="leading-snug">{row?.descripcionAyuda || 'Sin descripción breve.'}</p>
+                                                                        {row?.grafoAyuda && (
+                                                                            <>
+                                                                                <p className="font-black uppercase text-emerald-300 mt-2 mb-1">Grafo</p>
+                                                                                <pre className="max-h-28 overflow-auto text-[10px] bg-black/40 p-2 border border-white/10">{String(row.grafoAyuda)}</pre>
+                                                                            </>
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        </td>
+                                                        <td className="p-2 text-zinc-400">{row.categoriaNombre || 'N/A'}</td>
+                                                        <td className="p-2 text-right text-zinc-400">{Number(row.usageCount || 0)}</td>
+                                                        <td className="p-2">
+                                                            <div className="flex justify-end gap-2">
+                                                                <button onClick={() => void handleAdminRenameFamily(row)} title="Editar" aria-label="Editar" className="p-1 text-zinc-400 hover:text-white hover:bg-white/5 rounded transition-all"><Edit3 size={12} /></button>
+                                                                <button onClick={() => void handleAdminDeleteFamily(row)} title="Eliminar" aria-label="Eliminar" className="p-1 text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded transition-all"><Trash2 size={12} /></button>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+
+                                <div className="dalca-card p-6 space-y-4">
+                                    <h3 className="text-sm font-black uppercase text-dalca-red">Subfamilias Técnicas</h3>
+                                    <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                                        <input
+                                            value={taxonomyDraft.subfamilyName}
+                                            onChange={(e) => setTaxonomyDraft((prev) => ({ ...prev, subfamilyName: e.target.value }))}
+                                            className="bg-dalca-gray-dark border border-white/10 p-3 text-sm font-bold focus:border-dalca-red outline-none"
+                                            placeholder="Nueva subfamilia"
+                                        />
+                                        <select
+                                            value={taxonomyDraft.subfamilyFamilyId}
+                                            onChange={(e) => setTaxonomyDraft((prev) => ({ ...prev, subfamilyFamilyId: e.target.value }))}
+                                            className="bg-dalca-gray-dark border border-white/10 p-3 text-sm font-bold focus:border-dalca-red outline-none"
+                                        >
+                                            <option value="">Sin familia padre</option>
+                                            {(materialFamiliesMaster || []).map((row: any) => (
+                                                <option key={row.id} value={row.id}>{row.nombre}</option>
+                                            ))}
+                                        </select>
+                                        <button onClick={() => void handleAdminCreateSubfamily()} className="btn-dalca bg-dalca-red text-[10px]">Crear</button>
+                                    </div>
+                                    <input
+                                        value={taxonomyDraft.subfamilyDescription}
+                                        onChange={(e) => setTaxonomyDraft((prev) => ({ ...prev, subfamilyDescription: e.target.value }))}
+                                        className="w-full bg-dalca-gray-dark border border-white/10 p-3 text-xs font-bold focus:border-dalca-red outline-none"
+                                        placeholder="Descripción breve de ayuda"
+                                    />
+                                    <div className="max-h-72 overflow-auto border border-white/10 relative">
+                                        <table className="w-full text-[11px]">
+                                            <thead className="bg-zinc-900 sticky top-0 z-10">
+                                                <tr>
+                                                    <th className="text-left p-2 font-black uppercase">Nombre</th>
+                                                    <th className="text-left p-2 font-black uppercase">Familia</th>
+                                                    <th className="text-right p-2 font-black uppercase">Uso</th>
+                                                    <th className="text-right p-2 font-black uppercase">Acciones</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {(materialSubfamiliesMaster || []).map((row: any) => (
+                                                    <tr key={row.id} className="border-t border-white/5">
+                                                        <td className="p-2 font-bold">
+                                                            <div className="flex items-center gap-2">
+                                                                <span>{row.nombre}</span>
+                                                                <div className="relative group">
+                                                                    <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-zinc-500 text-zinc-300 text-[10px] font-black cursor-help">?</span>
+                                                                    <div className="absolute left-6 top-0 hidden group-hover:block z-30 w-80 p-3 bg-zinc-900 border border-white/15 text-[10px] text-zinc-200 shadow-2xl">
+                                                                        <p className="font-black uppercase text-dalca-red mb-1">Ayuda</p>
+                                                                        <p className="leading-snug">{row?.descripcionAyuda || 'Sin descripción breve.'}</p>
+                                                                        {row?.grafoAyuda && (
+                                                                            <>
+                                                                                <p className="font-black uppercase text-emerald-300 mt-2 mb-1">Grafo</p>
+                                                                                <pre className="max-h-28 overflow-auto text-[10px] bg-black/40 p-2 border border-white/10">{String(row.grafoAyuda)}</pre>
+                                                                            </>
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        </td>
+                                                        <td className="p-2 text-zinc-400">{row.familiaNombre || 'N/A'}</td>
+                                                        <td className="p-2 text-right text-zinc-400">{Number(row.usageCount || 0)}</td>
+                                                        <td className="p-2">
+                                                            <div className="flex justify-end gap-2">
+                                                                <button onClick={() => void handleAdminRenameSubfamily(row)} title="Editar" aria-label="Editar" className="p-1 text-zinc-400 hover:text-white hover:bg-white/5 rounded transition-all"><Edit3 size={12} /></button>
+                                                                <button onClick={() => void handleAdminDeleteSubfamily(row)} title="Eliminar" aria-label="Eliminar" className="p-1 text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded transition-all"><Trash2 size={12} /></button>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+
+                                <div className="dalca-card p-6 space-y-4">
+                                    <h3 className="text-sm font-black uppercase text-dalca-red">Roles de Receta</h3>
+                                    <div className="flex gap-2">
+                                        <input
+                                            value={taxonomyDraft.roleCode}
+                                            onChange={(e) => setTaxonomyDraft((prev) => ({ ...prev, roleCode: e.target.value }))}
+                                            className="flex-1 bg-dalca-gray-dark border border-white/10 p-3 text-sm font-bold focus:border-dalca-red outline-none"
+                                            placeholder="Nuevo rol (ej: BASE)"
+                                        />
+                                        <button onClick={() => void handleAdminCreateRole()} className="btn-dalca bg-dalca-red text-[10px]">Crear</button>
+                                    </div>
+                                    <input
+                                        value={taxonomyDraft.roleDescription}
+                                        onChange={(e) => setTaxonomyDraft((prev) => ({ ...prev, roleDescription: e.target.value }))}
+                                        className="w-full bg-dalca-gray-dark border border-white/10 p-3 text-xs font-bold focus:border-dalca-red outline-none"
+                                        placeholder="Descripción breve de ayuda"
+                                    />
+                                    <div className="max-h-72 overflow-auto border border-white/10 relative">
+                                        <table className="w-full text-[11px]">
+                                            <thead className="bg-zinc-900 sticky top-0 z-10">
+                                                <tr>
+                                                    <th className="text-left p-2 font-black uppercase">Código</th>
+                                                    <th className="text-right p-2 font-black uppercase">Uso</th>
+                                                    <th className="text-right p-2 font-black uppercase">Acciones</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {(materialRolesMaster || []).map((row: any) => (
+                                                    <tr key={row.id} className="border-t border-white/5">
+                                                        <td className="p-2 font-bold">
+                                                            <div className="flex items-center gap-2">
+                                                                <span>{row.codigo || row.nombre}</span>
+                                                                <div className="relative group">
+                                                                    <span className="inline-flex items-center justify-center w-4 h-4 rounded-full border border-zinc-500 text-zinc-300 text-[10px] font-black cursor-help">?</span>
+                                                                    <div className="absolute left-6 top-0 hidden group-hover:block z-30 w-80 p-3 bg-zinc-900 border border-white/15 text-[10px] text-zinc-200 shadow-2xl">
+                                                                        <p className="font-black uppercase text-dalca-red mb-1">Ayuda</p>
+                                                                        <p className="leading-snug">{row?.descripcionAyuda || 'Sin descripción breve.'}</p>
+                                                                        {row?.grafoAyuda && (
+                                                                            <>
+                                                                                <p className="font-black uppercase text-emerald-300 mt-2 mb-1">Grafo</p>
+                                                                                <pre className="max-h-28 overflow-auto text-[10px] bg-black/40 p-2 border border-white/10">{String(row.grafoAyuda)}</pre>
+                                                                            </>
+                                                                        )}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        </td>
+                                                        <td className="p-2 text-right text-zinc-400">{Number(row.usageCount || 0)}</td>
+                                                        <td className="p-2">
+                                                            <div className="flex justify-end gap-2">
+                                                                <button onClick={() => void handleAdminRenameRole(row)} title="Editar" aria-label="Editar" className="p-1 text-zinc-400 hover:text-white hover:bg-white/5 rounded transition-all"><Edit3 size={12} /></button>
+                                                                <button onClick={() => void handleAdminDeleteRole(row)} title="Eliminar" aria-label="Eliminar" className="p-1 text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded transition-all"><Trash2 size={12} /></button>
+                                                            </div>
+                                                        </td>
+                                                    </tr>
+                                                ))}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
                     {activeTab === 'equipment' && (
                         <div className="animate-in slide-in-from-bottom-4 duration-500">
                             <div className="flex justify-between items-center mb-12">
@@ -5985,6 +6927,21 @@ function App() {
                                         </div>
                                     </div>
                                 ))}
+                            </div>
+                        </div>
+                    )}
+
+                    {activeTab === 'presupuesto' && (
+                        <div className="animate-in slide-in-from-bottom-4 duration-500">
+                            <div className="flex justify-between items-center mb-12">
+                                <div className="flex items-start gap-4">
+                                    <h1 className="text-3xl font-black font-heading italic uppercase">Generar <span className="text-dalca-red">Presupuesto</span></h1>
+                                </div>
+                            </div>
+                            <div className="grid grid-cols-1 gap-6">
+                                <div className="dalca-card p-6 bg-dalca-gray-dark border-white/5">
+                                    <QuoteModule />
+                                </div>
                             </div>
                         </div>
                     )}
@@ -7823,6 +8780,12 @@ function App() {
                                         const autoQuantityResult = selectedMaterial && inputQuantity <= 0
                                             ? getAutoMaterialQuantity(selectedMaterial)
                                             : { quantity: null as number | null, note: undefined as string | undefined };
+                                        const autoTrace = selectedMaterial && inputQuantity <= 0
+                                            ? getAutoMaterialTrace(selectedMaterial, {
+                                                ...taskScopeForAutoCalc,
+                                                ResultadoBase: toSafeNumber(taskBaseQuantityForAutoCalc, 0),
+                                            })
+                                            : null;
                                         const materialDisplayUnit = selectedMaterial
                                             ? `${selectedMaterial.unidadComercial || 'unidad'}${selectedMaterial.contenidoNeto ? ` (${selectedMaterial.contenidoNeto} ${selectedMaterial.unidadMedida || ''})` : ''}`
                                             : 'unidad';
@@ -7885,6 +8848,32 @@ function App() {
                                                 {selectedMaterial && inputQuantity <= 0 && autoQuantityResult.quantity !== null && (
                                                     <div className="md:col-span-12 text-[10px] text-emerald-300 font-semibold break-words">
                                                         Cantidad automática estimada: {autoQuantityResult.quantity.toFixed(2)} {materialDisplayUnit}
+                                                    </div>
+                                                )}
+
+                                                {selectedMaterial && inputQuantity <= 0 && autoTrace && (
+                                                    <div className="md:col-span-12 text-[10px] bg-zinc-900/60 border border-white/10 rounded-sm p-2 space-y-1">
+                                                        <p className="text-zinc-300">
+                                                            Cálculo cantidad: <span className="font-mono text-cyan-300">{autoTrace.formulaSustituida}</span>
+                                                        </p>
+                                                        <p className="text-zinc-400">
+                                                            Teórica: <span className="font-mono text-emerald-300">{toSafeNumber(autoTrace.cantidadTeorica, 0).toFixed(4)}</span>
+                                                            {' | '}Desperdicio: <span className="font-mono text-amber-300">{(toSafeNumber(autoTrace.desperdicioPct, 0) * 100).toFixed(2)}%</span>
+                                                            {' | '}Real: <span className="font-mono text-emerald-300">{toSafeNumber(autoTrace.cantidadReal, 0).toFixed(4)}</span>
+                                                            {' | '}Compra: <span className="font-mono text-emerald-300">{toSafeNumber(autoTrace.cantidadCompra, 0).toFixed(isDiscreteCommercialUnit(autoTrace.unidadCompra) ? 0 : 3)}</span> {autoTrace.unidadCompra}
+                                                        </p>
+
+                                                        {autoTrace.variables.length > 0 ? (
+                                                            <div className="flex flex-wrap gap-1">
+                                                                {autoTrace.variables.map((variable) => (
+                                                                    <span key={`${field.id}-${variable.token}`} className="px-2 py-0.5 rounded bg-black/40 border border-white/10 text-[10px] text-zinc-300">
+                                                                        <span className="text-cyan-300 font-mono">{variable.token}</span>=<span className="text-emerald-300 font-mono">{toSafeNumber(variable.valor, 0).toFixed(4)}</span>
+                                                                    </span>
+                                                                ))}
+                                                            </div>
+                                                        ) : (
+                                                            <p className="text-zinc-500 italic">Sin variables trazables para este cálculo.</p>
+                                                        )}
                                                     </div>
                                                 )}
 
@@ -9946,7 +10935,16 @@ function App() {
                                 <Terminal size={14} className="text-dalca-red" />
                                 <h3 className="text-[10px] font-black uppercase tracking-[0.2em] font-heading">Bitácora de Actividad</h3>
                             </div>
-                            <History size={14} className="text-zinc-600" />
+                            <div className="flex items-center gap-2">
+                                <button
+                                    onClick={() => setShowEventLog(false)}
+                                    className="p-2 text-zinc-500 hover:text-white hover:bg-white/5 rounded transition-all"
+                                    title="Ocultar bitácora"
+                                >
+                                    <Terminal size={18} />
+                                </button>
+                                <History size={14} className="text-zinc-600" />
+                            </div>
                         </div>
                         <div className="flex-1 overflow-y-auto p-6 font-mono text-[10px] space-y-4">
                             {logs.map(log => (
@@ -9957,8 +10955,10 @@ function App() {
                                             <div className="flex items-center gap-2 leading-tight">
                                                 {log.type === 'success' && <CheckCircle2 size={10} className="text-emerald-500 shrink-0" />}
                                                 {log.type === 'error' && <AlertCircle size={10} className="text-dalca-red shrink-0" />}
+                                                {log.type === 'warning' && <AlertCircle size={10} className="text-amber-400 shrink-0" />}
                                                 <p className={`${log.type === 'success' ? 'text-emerald-400 font-bold' :
                                                     log.type === 'error' ? 'text-dalca-red font-bold' :
+                                                        log.type === 'warning' ? 'text-amber-300 font-bold' :
                                                         'text-zinc-300'
                                                     }`}>
                                                     {log.msg}
@@ -10009,9 +11009,11 @@ function Modal({
         '2xl': 'max-w-6xl'
     };
 
+    const centerBoundsClass = 'fixed top-20 bottom-0 left-0 right-0 lg:left-72 lg:right-80 z-50';
+
     const wrapperClass = layout === 'right-panel'
-        ? `fixed inset-0 z-50 flex items-stretch justify-end p-0 ${showBackdrop ? 'bg-black/70 backdrop-blur-[1px]' : 'bg-transparent pointer-events-none'}`
-        : `fixed inset-0 z-50 flex items-start justify-center p-2 sm:p-4 lg:p-6 overflow-y-auto ${showBackdrop ? 'bg-black/95 backdrop-blur-sm' : 'bg-transparent pointer-events-none'}`;
+        ? `${centerBoundsClass} flex items-stretch justify-end p-0 ${showBackdrop ? 'bg-black/70 backdrop-blur-[1px]' : 'bg-transparent pointer-events-none'}`
+        : `${centerBoundsClass} flex items-start justify-center p-2 sm:p-4 lg:p-6 overflow-y-auto ${showBackdrop ? 'bg-black/95 backdrop-blur-sm' : 'bg-transparent pointer-events-none'}`;
 
     const bodyClass = layout === 'right-panel'
         ? `dalca-card h-full w-full max-w-3xl p-4 sm:p-6 lg:p-8 border-l border-dalca-red relative animate-in slide-in-from-right-8 duration-200 bg-dalca-black overflow-x-hidden overflow-y-auto pointer-events-auto ${contentClassName}`

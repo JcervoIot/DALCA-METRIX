@@ -1,5 +1,21 @@
 # PENDIENTES
 
+## 2026-03-26
+
+- [ ] Seguir trabajando el módulo de presupuesto standalone hasta cierre operativo completo.
+- [ ] Cuadrar formato de impresión del presupuesto para impresora física:
+  - encabezado comercial
+  - datos de proyecto/cliente
+  - tabla final con totales, IVA, observaciones y mejor paginación
+- [ ] Definir salida formal del presupuesto a archivo descargable:
+  - estructura final de documento
+  - nombre de archivo
+  - consistencia visual entre impresión y archivo
+- [ ] Implementar exportación del presupuesto a Excel con el detalle real del presupuesto generado, no solo catálogo de insumos.
+- [ ] Evaluar exportación adicional a PDF o alternativa equivalente desde frontend/backend según el flujo más estable.
+- [ ] Revisar comportamiento de impresión para líneas `PARTIDA_GLOBAL` y materiales mezclados en el mismo presupuesto.
+- [ ] Validar punta a punta el flujo: crear presupuesto -> guardar -> reabrir -> imprimir -> exportar archivo -> exportar Excel.
+
 ## 2026-03-11
 
 - [ ] Validar en UI la actividad `PRB-MORT-001` en el bloque “Cálculo Automático de Insumos de la Planilla” y confirmar que el cemento queda en rango esperado para 3 casos (espesor bajo/medio/alto).

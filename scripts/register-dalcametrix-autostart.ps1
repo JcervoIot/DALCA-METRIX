@@ -2,7 +2,7 @@
 # Ejecuta este archivo como administrador la primera vez.
 
 $taskName = "DALCA-METRIX Autostart"
-$scriptPath = "C:\DALCA-METRIX\start_Dalcametrix.bat"
+$scriptPath = "C:\DALCA-METRIX\autostart_dalcametrix.bat"
 
 # Elimina la tarea previa si existe
 if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {

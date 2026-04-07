@@ -453,3 +453,64 @@ model ParametrosMaestros {
   dosificPlastol    Float @default(1.0)
   fibraPorM3        Float @default(0.6)
 }
+
+// --- BLOQUE 6: AUTENTICACIÓN, ROLES Y AUDITORÍA ---
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  nombre       String?
+  passwordHash String
+  activo       Boolean  @default(true)
+  creadoEn     DateTime @default(now())
+
+  roles        UserRole[]
+  refreshTokens RefreshToken[]
+  auditLogs    AuditLog[] @relation("AuditUser")
+}
+
+model Role {
+  id    String @id @default(uuid())
+  name  String @unique // admin, editor, viewer, auditor
+  label String?
+
+  userRoles UserRole[]
+}
+
+model UserRole {
+  id     String @id @default(uuid())
+  userId String
+  roleId String
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role Role @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, roleId])
+}
+
+model RefreshToken {
+  id        String   @id @default(uuid())
+  tokenHash String   // store hashed token
+  userId    String
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  revoked   Boolean  @default(false)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AuditLog {
+  id            String   @id @default(uuid())
+  userId        String?
+  action        String   // CREATE | UPDATE | DELETE | LOGIN | LOGOUT | SYSTEM
+  resourceType  String?  // Proyecto, Espacio, Material, etc.
+  resourceId    String?
+  beforeJson    String?  // JSON string of previous state
+  afterJson     String?  // JSON string of new state
+  ip            String?
+  meta          String?  // extra metadata
+  createdAt     DateTime @default(now())
+
+  user User? @relation("AuditUser", fields: [userId], references: [id])
+  @@index([resourceType, resourceId])
+}

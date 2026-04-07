@@ -1,5 +1,71 @@
 # 📊 AVANCES DALCAMETRIX - LOG DE INGENIERÍA
 
+## 📅 Sesión: 26 de Marzo, 2026 - Registro de trabajo realizado en categorización de insumos
+
+### ✅ Avances aplicados
+- Se consolidó la estructura de categorización técnica de insumos bajo el esquema:
+  - `categoria`
+  - `familiaTecnica`
+  - `subfamiliaTecnica`
+  - `rolRecetaSugerido`
+- Se mantuvo la decisión de continuar con la categorización actual como base operativa del sistema, sin desmantelar la taxonomía relacional ya implementada.
+- Se revisó la coherencia de la clasificación existente en materiales ya cargados:
+  - `familiaTecnica`, `subfamiliaTecnica` y `rolRecetaSugerido` quedaron en términos generales consistentes para uso operativo.
+  - Se detectó que el nivel `categoria` presenta mayor dispersión de nombres y un grado de atomización superior al deseado.
+- Se dejaron operativos mecanismos de consulta y auditoría para la categorización:
+  - consultas/listados por categoría, familia y subfamilia
+  - exportación tabular de taxonomía
+  - comparación antes/después para trazabilidad
+- Se confirmó que la categorización no quedó solo textual, sino también enlazada a catálogos relacionales mediante IDs para soportar consistencia futura y limpieza incremental.
+
+### 🔎 Resultado validado
+- La taxonomía actual puede seguir utilizándose como estructura base de trabajo.
+- La información relacional ya permite consultar, exportar, auditar y corregir la clasificación sin perder trazabilidad.
+- El principal punto de mejora identificado no está en familia/subfamilia/rol, sino en la estandarización del nivel `categoria`.
+
+### 📌 Notas de continuidad
+- La línea de trabajo recomendada para categorización es refinar nombres y consolidar categorías equivalentes, evitando crear categorías nuevas innecesariamente.
+- Cualquier ajuste futuro debe priorizar homologación y depuración de `categoria`, preservando la estructura ya estable de familia, subfamilia y rol.
+
+## 📅 Sesión: 26 de Marzo, 2026 - Módulo de Presupuesto standalone + sensor DB + salidas
+
+### ✅ Avances aplicados
+- Se implementó el módulo independiente de presupuesto en UI y backend:
+  - Nueva vista de Presupuesto integrada en la aplicación.
+  - Creación, edición, listado y eliminación de presupuestos standalone.
+  - Asociación opcional del presupuesto a proyecto.
+- Se incorporó persistencia backend para presupuestos e ítems:
+  - Endpoints `GET/POST/PUT/DELETE /api/budgets`.
+  - Soporte para ítems de tipo `MATERIAL` y `PARTIDA_GLOBAL`.
+- Se habilitó trabajo mixto de presupuestación:
+  - Selección de insumos desde BD con cantidad, precio base, descuento y precio final.
+  - Líneas globales de monto único para trabajos resumidos en una sola partida.
+- Se mejoró la UX del editor de presupuesto:
+  - Búsqueda dinámica por nombre/marca.
+  - Agrupación y orden por categoría.
+  - La selección de insumo ahora queda siempre como última fila del cuadro de insumos y se reinicia vacía tras anexar cada elemento.
+- Se agregó exportación de catálogo de insumos desde backend:
+  - `GET /api/export/materials?format=csv|xlsx`.
+  - Generación de archivos en `logs/exports`.
+- Se añadió impresión preliminar del presupuesto desde frontend mediante ventana imprimible.
+- Se estabilizó el sensor de conexión a BD:
+  - Chequeo al iniciar.
+  - Chequeo al volver a foco.
+  - Polling cada 60s solo como respaldo.
+  - Chequeo previo a acciones críticas del módulo de presupuesto (abrir, guardar, eliminar y exportar).
+  - Reducción de ruido visual y logs rutinarios.
+
+### 🔎 Resultado validado
+- `npm run build` compila correctamente después de los cambios.
+- `GET /api/health/db` responde `200` con `ok=true`.
+- CRUD de presupuestos validado incluyendo ítems `PARTIDA_GLOBAL`.
+- Exportaciones CSV/XLSX de insumos validadas con respuesta `HTTP 200`.
+
+### 📌 Notas de continuidad
+- El módulo de presupuesto ya está operativo como base funcional, pero la capa de salida todavía requiere cierre fino.
+- La impresión actual es útil como borrador, pero aún no está cuadrada para flujo formal en impresora física o salida documental consistente.
+- La exportación XLSX/CSV existente cubre catálogo de insumos; falta cerrar la exportación formal del presupuesto generado con su estructura final de presentación.
+
 ## 📅 Sesión: 18 de Marzo, 2026 - Export CSV antes/después de taxonomía de insumos
 
 ### ✅ Avances aplicados

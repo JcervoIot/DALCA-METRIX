@@ -36,12 +36,12 @@ h4,
 /* Industrial Components */
 .dalca-card {
   background: var(--color-dalca-gray-dark);
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--color-dalca-red);
   transition: all 0.3s ease;
 }
 
 .dalca-card:hover {
-  border-color: var(--color-dalca-red);
+  border-color: #ff6b6b; /* ligero aclarado en hover para visibilidad */
 }
 
 .dalca-accent-line {
@@ -82,4 +82,54 @@ h4,
   background: radial-gradient(circle at center, rgba(0, 144, 255, 0.15) 0%, transparent 70%);
   filter: blur(20px);
   pointer-events: none;
+}
+
+/* Test: NAV (sidebar) and Event Log background a gris claro para prueba */
+.app-sidebar {
+  background-color: #000000 !important; /* NAV en negro */
+  color: #ffffff !important; /* texto blanco para contraste */
+}
+
+.app-sidebar .text-dalca-red {
+  color: var(--color-dalca-red) !important;
+}
+
+.event-log {
+  background-color: #000000 !important; /* Event Log en negro */
+  color: #ffffff !important;
+}
+
+.event-log .text-dalca-red {
+  color: var(--color-dalca-red) !important;
+}
+
+/* Contenedor central principal: fondo claro variable */
+.app-main {
+  background-color: var(--color-dalca-gray-dark) !important; /* same as NAV */
+  color: #ffffff !important;
+}
+
+/* Cuadros que se sitúan sobre la pantalla central (cards) */
+.app-main .dalca-card {
+  background-color: var(--color-dalca-gray-dark) !important;
+  color: inherit !important;
+  border: 1px solid var(--color-dalca-red) !important;
+}
+
+/* Cajas/overlays (inputs, selects, modals) within central area keep original dark styling */
+.app-main input,
+.app-main select,
+.app-main textarea,
+.app-main .modal,
+.app-main [class*="bg-black"],
+.app-main .bg-dalca-gray-dark,
+.app-main .bg-black {
+  background-color: var(--color-dalca-gray-medium) !important;
+  color: #ffffff !important;
+  border-color: rgba(255,255,255,0.06) !important;
+}
+
+/* Ensure headings and accents remain visible */
+.app-main h1, .app-main h2, .app-main h3, .app-main h4, .app-main a, .app-main .text-dalca-red {
+  color: #ffffff !important;
 }
