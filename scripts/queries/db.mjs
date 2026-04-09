@@ -3,14 +3,14 @@ import { Client } from 'pg';
 
 dotenv.config();
 
-const DATABASE_URL = process.env.DATABASE_URL;
-if (!DATABASE_URL) {
-  console.error('ERROR: define DATABASE_URL en .env o en el entorno');
+const CONNECTION_URL = process.env.DIRECT_URL || process.env.DATABASE_URL;
+if (!CONNECTION_URL) {
+  console.error('ERROR: define DIRECT_URL o DATABASE_URL en .env o en el entorno');
   process.exit(1);
 }
 
 export async function withClient(fn) {
-  const client = new Client({ connectionString: DATABASE_URL });
+  const client = new Client({ connectionString: CONNECTION_URL });
   await client.connect();
   try {
     return await fn(client);
@@ -23,14 +23,14 @@ import { Client } from 'pg';
 
 dotenv.config();
 
-const DATABASE_URL = process.env.DATABASE_URL;
-if (!DATABASE_URL) {
-  console.error('ERROR: define DATABASE_URL en .env o en el entorno');
+const CONNECTION_URL = process.env.DIRECT_URL || process.env.DATABASE_URL;
+if (!CONNECTION_URL) {
+  console.error('ERROR: define DIRECT_URL o DATABASE_URL en .env o en el entorno');
   process.exit(1);
 }
 
 export async function withClient(fn) {
-  const client = new Client({ connectionString: DATABASE_URL });
+  const client = new Client({ connectionString: CONNECTION_URL });
   await client.connect();
   try {
     return await fn(client);

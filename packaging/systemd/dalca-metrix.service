@@ -1,0 +1,19 @@
+[Unit]
+Description=DALCA-METRIX Docker Compose service
+Documentation=https://example.com/
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/home/dalca-iot/DALCA-METRIX
+ExecStart=/usr/bin/docker-compose -f /home/dalca-iot/DALCA-METRIX/docker-compose.dalca.yml up -d
+ExecStop=/usr/bin/docker-compose -f /home/dalca-iot/DALCA-METRIX/docker-compose.dalca.yml down
+TimeoutStartSec=600
+TimeoutStopSec=300
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

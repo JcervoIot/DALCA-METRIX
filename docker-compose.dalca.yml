@@ -1,0 +1,41 @@
+# Docker Compose for DALCA-METRIX (non-intrusive)
+# - This file is intentionally named `docker-compose.dalca.yml` to avoid accidental
+#   auto-start by other tooling. It defines an isolated network `dalca-metrix` that
+#   will be created by compose (no external network required). To use a remote
+#   Supabase/Postgres instance, set `DATABASE_URL` in the repository `.env`.
+
+version: "3.8"
+
+services:
+  dalca-app:
+    build: .
+    image: dalca-metrix:local
+    env_file:
+      - .env
+    ports:
+      - "3002:3002"
+    restart: unless-stopped
+    depends_on:
+      - db
+    networks:
+      - dalca-metrix
+
+  db:
+    image: postgres:13
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: example
+      POSTGRES_DB: dalca
+    volumes:
+      - dalca-db:/var/lib/postgresql/data
+    networks:
+      - dalca-metrix
+
+volumes:
+  dalca-db:
+    driver: local
+
+networks:
+  dalca-metrix:
+    driver: bridge

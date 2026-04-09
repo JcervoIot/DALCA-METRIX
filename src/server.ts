@@ -21,7 +21,7 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const pool = new pg.Pool({ connectionString: process.env.DIRECT_URL || process.env.DATABASE_URL });
 const adapter = new PrismaPg(pool);
 const prisma = new PrismaClient({ adapter } as any);
 
@@ -8454,10 +8454,25 @@ app.post("/api/tasks/dependencies", async (req, res) => {
     await ensureMaterialTaxonomyNormalization();
     await ensureMaterialBrandCatalog();
     await ensureStandaloneBudgetModule();
-    app.listen(PORT, "127.0.0.1", () => {
-      console.log(`🚀 API DalcaMetrix activa en http://127.0.0.1:${PORT}`);
-      console.log(`📄 Ejemplo CURL Memoria Tecnica (JSON): curl "http://127.0.0.1:${PORT}/api/projects/<PROJECT_ID>/technical-memory"`);
-      console.log(`📝 Ejemplo CURL Memoria Tecnica (Markdown): curl "http://127.0.0.1:${PORT}/api/projects/<PROJECT_ID>/technical-memory?format=markdown"`);
+
+    // Si existe un build de frontend en `dist`, servirlo como SPA (fallback a index.html)
+    const distPath = path.join(process.cwd(), 'dist');
+    try {
+      await fs.access(distPath);
+      app.use(express.static(distPath));
+      app.get('*', (req, res, next) => {
+        if (req.path.startsWith('/api/')) return next();
+        res.sendFile(path.join(distPath, 'index.html'));
+      });
+      console.log(`📦 Serviendo frontend estático desde ${distPath}`);
+    } catch (e) {
+      console.log('ℹ️ No se encontró `dist` — no se sirve frontend estático.');
+    }
+
+    app.listen(PORT, "0.0.0.0", () => {
+      console.log(`🚀 API DalcaMetrix activa en http://0.0.0.0:${PORT}`);
+      console.log(`📄 Ejemplo CURL Memoria Tecnica (JSON): curl "http://0.0.0.0:${PORT}/api/projects/<PROJECT_ID>/technical-memory"`);
+      console.log(`📝 Ejemplo CURL Memoria Tecnica (Markdown): curl "http://0.0.0.0:${PORT}/api/projects/<PROJECT_ID>/technical-memory?format=markdown"`);
     });
   } catch (error: any) {
     console.error("❌ No se pudo iniciar API (bootstrap inicial):", error?.message || error);

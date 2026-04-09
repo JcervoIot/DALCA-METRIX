@@ -1,7 +1,7 @@
 import "dotenv/config";
 import pg from "pg";
 
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
+const pool = new pg.Pool({ connectionString: process.env.DIRECT_URL || process.env.DATABASE_URL });
 
 const classifySql = `
 UPDATE "Material" m

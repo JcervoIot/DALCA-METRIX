@@ -1,6 +1,6 @@
 {
   "name": "dalca-metrix",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Engine de presupuestos para construcción",
   "main": "index.js",
   "scripts": {

@@ -4,13 +4,13 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-const DATABASE_URL = process.env.DATABASE_URL;
-if (!DATABASE_URL) {
-  console.error('ERROR: Debes definir DATABASE_URL en el entorno o en un .env');
+const CONNECTION_URL = process.env.DIRECT_URL || process.env.DATABASE_URL;
+if (!CONNECTION_URL) {
+  console.error('ERROR: Debes definir DIRECT_URL o DATABASE_URL en el entorno o en un .env');
   process.exit(1);
 }
 
-const client = new Client({ connectionString: DATABASE_URL });
+const client = new Client({ connectionString: CONNECTION_URL });
 
 const query = `
   SELECT
@@ -61,13 +61,13 @@ import dotenv from 'dotenv';
 
 dotenv.config();
 
-const DATABASE_URL = process.env.DATABASE_URL;
-if (!DATABASE_URL) {
-  console.error('ERROR: Debes definir DATABASE_URL en el entorno o en un .env');
+const CONNECTION_URL = process.env.DIRECT_URL || process.env.DATABASE_URL;
+if (!CONNECTION_URL) {
+  console.error('ERROR: Debes definir DIRECT_URL o DATABASE_URL en el entorno o en un .env');
   process.exit(1);
 }
 
-const client = new Client({ connectionString: DATABASE_URL });
+const client = new Client({ connectionString: CONNECTION_URL });
 
 const query = `
   SELECT
